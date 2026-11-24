@@ -47,7 +47,8 @@ then the device's own default, and uses the first one the capture card accepts.
 
 1. ~~Replay buffer + hotkey~~
 2. App window + settings (PySide6)
-3. Installer for friends (PyInstaller)
-4. Full match recording
-5. Auto-detect deaths, splats, specials for VOD review
-6. Live auto-clipping
+3. "Compress for Discord" button: shrink a clip under Discord's upload limit (GPU re-encode, pick target size)
+4. Installer for friends (PyInstaller)
+5. Full match recording
+6. Auto-detect deaths, splats, specials for VOD review
+7. Live auto-clipping
