@@ -4,7 +4,6 @@ FFmpeg writes short .ts segments to a temp folder. Old segments get deleted.
 Saving a clip = stitch the newest segments together with no re-encode (instant).
 """
 
-import shutil
 import subprocess
 import threading
 import time
@@ -37,8 +36,9 @@ class ReplayBuffer:
     # ---- recording ----
 
     def start(self):
-        shutil.rmtree(self.bufferDir, ignore_errors=True)
-        self.bufferDir.mkdir(parents=True)
+        self.bufferDir.mkdir(parents=True, exist_ok=True)
+        for old in self.bufferDir.glob("*.ts"):  # leftovers from a previous run
+            old.unlink(missing_ok=True)
         self.clipDir.mkdir(parents=True, exist_ok=True)
 
         audioArgs = ["-c:a", "aac", "-b:a", "192k"] if self.hasAudio else ["-an"]
@@ -65,6 +65,17 @@ class ReplayBuffer:
 
     def isRunning(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
+
+    def waitUntilRecording(self, timeout: float = 5) -> bool:
+        """True once FFmpeg writes its first segment, False if it dies first."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if not self.isRunning():
+                return False
+            if self._segments():
+                return True
+            time.sleep(0.1)
+        return self.isRunning()
 
     def stop(self):
         self.stopEvent.set()

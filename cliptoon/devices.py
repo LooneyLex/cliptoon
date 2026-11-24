@@ -30,7 +30,7 @@ def listDevices(ffmpeg: str) -> tuple[list[str], list[str]]:
 
 def _listDshow(ffmpeg: str) -> tuple[list[str], list[str]]:
     cmd = [ffmpeg, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]
-    out = subprocess.run(cmd, capture_output=True, text=True, errors="replace").stderr
+    out = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace").stderr
     videos, audios, section = [], [], None
     for line in out.splitlines():
         if "Alternative name" in line:

@@ -12,7 +12,6 @@ Flags change them and get saved too.
 import argparse
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 from . import devices, settings
@@ -101,18 +100,22 @@ def main():
                             fps or cfg["fps"], cfg["seconds"],
                             Path(tempfile.gettempdir()) / "cliptoonBuffer", Path(cfg["out"]))
 
-    buf = makeBuffer(cfg["size"], cfg["fps"])
-    buf.start()
-    time.sleep(3)
-    if not buf.isRunning():
-        # Device might not support the requested size/fps. Let it pick its own.
-        print(f"Couldn't start at {cfg['size']}@{cfg['fps']}, retrying with device defaults...")
-        buf = makeBuffer(None, None)
+    # Not every device does 1080p60. Try the saved mode, then common ones,
+    # then whatever the device picks by itself.
+    modes = [(cfg["size"], cfg["fps"]), ("1920x1080", 60), ("1920x1080", 30),
+             ("1280x720", 60), ("1280x720", 30), (None, None)]
+    buf = None
+    for size, fps in dict.fromkeys(modes):  # dedupe, keep order
+        buf = makeBuffer(size, fps)
         buf.start()
-        time.sleep(3)
-        if not buf.isRunning():
-            print("FFmpeg failed to start:\n" + buf.lastLog())
-            return
+        if buf.waitUntilRecording():
+            print(f"Mode:    {f'{size}@{fps}' if size else 'device default'}")
+            break
+        buf.stop()
+        print(f"  {size}@{fps} not supported, trying next..." if size else "  device default failed")
+    else:
+        print("FFmpeg failed to start:\n" + buf.lastLog())
+        return
 
     saving = threading.Lock()
 
