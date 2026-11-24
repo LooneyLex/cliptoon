@@ -1,0 +1,122 @@
+"""Always-on recording that keeps the last N seconds, ready to save as a clip.
+
+FFmpeg writes short .ts segments to a temp folder. Old segments get deleted.
+Saving a clip = stitch the newest segments together with no re-encode (instant).
+"""
+
+import shutil
+import subprocess
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+from .ffmpegTools import encoderArgs
+
+
+class ReplayBuffer:
+    def __init__(self, ffmpeg: str, inArgs: list[str], hasAudio: bool, encoder: str,
+                 bitrateMbps: int, fps: int, seconds: int, bufferDir: Path, clipDir: Path,
+                 segSeconds: int = 2):
+        self.ffmpeg = ffmpeg
+        self.inArgs = inArgs
+        self.hasAudio = hasAudio
+        self.encoder = encoder
+        self.bitrateMbps = bitrateMbps
+        self.fps = fps
+        self.seconds = seconds
+        self.bufferDir = Path(bufferDir)
+        self.clipDir = Path(clipDir)
+        self.segSeconds = segSeconds
+        self.keep = -(-seconds // segSeconds)  # segments needed for a full clip (ceil)
+        self.proc: subprocess.Popen | None = None
+        self.lock = threading.Lock()
+        self.stopEvent = threading.Event()
+        self.logPath = self.bufferDir / "ffmpeg.log"
+
+    # ---- recording ----
+
+    def start(self):
+        shutil.rmtree(self.bufferDir, ignore_errors=True)
+        self.bufferDir.mkdir(parents=True)
+        self.clipDir.mkdir(parents=True, exist_ok=True)
+
+        audioArgs = ["-c:a", "aac", "-b:a", "192k"] if self.hasAudio else ["-an"]
+        cmd = [
+            self.ffmpeg, "-hide_banner", "-y", *self.inArgs,
+            *encoderArgs(self.encoder, self.bitrateMbps),
+            # A keyframe at every segment boundary so segments can be cut cleanly.
+            "-g", str(self.fps * self.segSeconds),
+            "-force_key_frames", f"expr:gte(t,n_forced*{self.segSeconds})",
+            *audioArgs,
+            "-f", "segment", "-segment_time", str(self.segSeconds),
+            "-segment_format", "mpegts", "-reset_timestamps", "1",
+            str(self.bufferDir / "seg%06d.ts"),
+        ]
+        self.log = open(self.logPath, "w")
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=self.log, stderr=self.log)
+        self.stopEvent.clear()
+        threading.Thread(target=self._cleanupLoop, daemon=True).start()
+
+    def isRunning(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def stop(self):
+        self.stopEvent.set()
+        if self.proc and self.proc.poll() is None:
+            try:
+                self.proc.stdin.write(b"q")  # ask FFmpeg to quit nicely
+                self.proc.stdin.flush()
+                self.proc.wait(timeout=10)
+            except Exception:
+                self.proc.kill()
+        if getattr(self, "log", None):
+            self.log.close()
+
+    def lastLog(self, lines: int = 15) -> str:
+        try:
+            return "\n".join(self.logPath.read_text(errors="replace").splitlines()[-lines:])
+        except OSError:
+            return ""
+
+    # ---- segments ----
+
+    def _segments(self) -> list[Path]:
+        return sorted(self.bufferDir.glob("seg*.ts"))
+
+    def _cleanupLoop(self):
+        while not self.stopEvent.wait(1):
+            with self.lock:
+                for old in self._segments()[:-(self.keep + 2)]:
+                    old.unlink(missing_ok=True)
+
+    # ---- clips ----
+
+    def saveClip(self) -> Path:
+        """Save the last `seconds` as an .mp4 and return its path."""
+        # Wait for the segment being written right now to finish,
+        # so the moment you pressed the key is in the clip.
+        current = self._segments()
+        newest = current[-1] if current else None
+        deadline = time.time() + self.segSeconds * 3 + 1
+        while time.time() < deadline:
+            segs = self._segments()
+            if segs and (newest is None or segs[-1] > newest) and len(segs) >= 2:
+                break
+            time.sleep(0.1)
+
+        with self.lock:
+            done = self._segments()[:-1]  # last one is still being written
+            if not done:
+                raise RuntimeError("Nothing recorded yet.")
+            parts = done[-self.keep:]
+            listFile = self.bufferDir / "concat.txt"
+            listFile.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts))
+            out = self.clipDir / f"cliptoon_{datetime.now():%Y-%m-%d_%H-%M-%S}.mp4"
+            cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                   "-f", "concat", "-safe", "0", "-i", str(listFile),
+                   "-c", "copy", "-movflags", "+faststart", str(out)]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(f"Saving clip failed:\n{result.stderr}")
+        return out
