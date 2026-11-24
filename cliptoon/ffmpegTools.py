@@ -56,3 +56,12 @@ def encoderArgs(encoder: str, bitrateMbps: int) -> list[str]:
         "libx264": ["-preset", "veryfast", "-pix_fmt", "yuv420p"],
     }
     return ["-c:v", encoder, *presets.get(encoder, []), *rate]
+
+
+def autoBitrate(size: str | None, fps: int | None) -> int:
+    """Mbps that looks good for Splatoon at this mode. 1080p60 = 35, 4K60 ~ 90."""
+    if not size:
+        return 35  # device picked its own mode, size unknown
+    w, h = (int(n) for n in size.lower().split("x"))
+    scale = (w * h * (fps or 60)) / (1920 * 1080 * 60)
+    return max(8, min(100, round(35 * scale ** 0.7)))

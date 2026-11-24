@@ -28,7 +28,7 @@ While it's running, type:
 - `settings` to see what's set
 
 Or pass them when starting: `--hotkey "<ctrl>+<f9>"`, `--seconds 60`.
-Other options: `--bitrate 40`, `--audio "Device name"`, `--out folder`, `--reset`.
+Other options: `--size 1920x1080` (lock a resolution), `--bitrate 40`, `--audio "Device name"`, `--out folder`, `--reset`.
 
 Settings are remembered between runs (`%APPDATA%\Cliptoon\settings.json`).
 
@@ -37,6 +37,11 @@ Settings are remembered between runs (`%APPDATA%\Cliptoon\settings.json`).
 FFmpeg records 2-second chunks to a temp folder and old chunks get deleted.
 Saving a clip stitches the newest chunks together with no re-encoding, so it's instant and loses no quality.
 GPU encoding is picked automatically (NVIDIA > Intel > AMD > CPU).
+
+Resolution is automatic: it tries 4K60, 4K30, 1440p60, 1080p60, 1080p30, 720p60, 720p30,
+then the device's own default, and uses the first one the capture card accepts.
+4K/1440p are skipped when only CPU encoding is available. Bitrate scales with the mode
+(1080p60 = 35 Mbps, 4K60 = 92 Mbps). A 30s clip is ~130 MB at 1080p60, ~350 MB at 4K60.
 
 ## Roadmap
 

@@ -5,12 +5,15 @@ import os
 import sys
 from pathlib import Path
 
+VERSION = 2
+
 DEFAULTS = {
+    "version": VERSION,
     "hotkey": "<f8>",
     "seconds": 30,
-    "bitrate": 35,
-    "size": "1920x1080",
-    "fps": 60,
+    "bitrate": "auto",    # or a number in Mbps
+    "size": "auto",       # "auto" = best the device can do (up to 4K), or e.g. "1920x1080"
+    "fps": 60,            # only used when size isn't auto
     "encoder": "auto",
     "source": None,
     "audio": "auto",
@@ -31,9 +34,15 @@ def settingsPath() -> Path:
 def load() -> dict:
     data = dict(DEFAULTS)
     try:
-        data.update(json.loads(settingsPath().read_text()))
+        saved = json.loads(settingsPath().read_text())
     except (OSError, ValueError):
-        pass  # first run or broken file: use defaults
+        return data  # first run or broken file: use defaults
+    if saved.get("version", 1) < 2:
+        # v1 saved the old fixed defaults (1080p, 35 Mbps); switch those to auto.
+        for key in ("size", "fps", "bitrate"):
+            saved.pop(key, None)
+    saved["version"] = VERSION
+    data.update(saved)
     return data
 
 

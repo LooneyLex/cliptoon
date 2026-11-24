@@ -10,14 +10,19 @@ Flags change them and get saved too.
 """
 
 import argparse
+import re
 import tempfile
 import threading
 from pathlib import Path
 
 from . import devices, settings
-from .ffmpegTools import findFfmpeg, pickEncoder
+from .ffmpegTools import autoBitrate, findFfmpeg, pickEncoder
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 from .replayBuffer import ReplayBuffer
+
+# Tried top to bottom until one works. 4K/1440p only with a GPU encoder (CPU can't keep up).
+HIGH_MODES = [("3840x2160", 60), ("3840x2160", 30), ("2560x1440", 60)]
+NORMAL_MODES = [("1920x1080", 60), ("1920x1080", 30), ("1280x720", 60), ("1280x720", 30)]
 
 HELP = """Commands:
   Enter          save a clip
@@ -33,8 +38,8 @@ def parseArgs():
     p.add_argument("--source", help='video device name, or "test" for a fake input')
     p.add_argument("--audio", help='audio device name, "auto", or "none"')
     p.add_argument("--seconds", type=int, help="clip length")
-    p.add_argument("--bitrate", type=int, help="Mbps")
-    p.add_argument("--size", help="capture resolution, e.g. 1920x1080")
+    p.add_argument("--bitrate", help='Mbps, or "auto" (default, scales with resolution)')
+    p.add_argument("--size", help='"auto" (default, up to 4K) or a resolution like 1920x1080')
     p.add_argument("--fps", type=int)
     p.add_argument("--encoder", help="auto, h264_nvenc, h264_qsv, h264_amf, libx264")
     p.add_argument("--hotkey", help='global hotkey, e.g. "<f8>" or "<ctrl>+<shift>+c"')
@@ -49,6 +54,17 @@ def loadSettings(args) -> dict:
         val = getattr(args, key, None)
         if val is not None:
             cfg[key] = val
+    if str(cfg["bitrate"]).lower() != "auto":
+        try:
+            cfg["bitrate"] = max(1, int(cfg["bitrate"]))
+        except ValueError:
+            print(f'Bitrate "{cfg["bitrate"]}" isn\'t a number, using auto.')
+            cfg["bitrate"] = "auto"
+    else:
+        cfg["bitrate"] = "auto"
+    if cfg["size"] != "auto" and not re.fullmatch(r"\d+x\d+", str(cfg["size"])):
+        print(f'Size "{cfg["size"]}" should look like 1920x1080, using auto.')
+        cfg["size"] = "auto"
     cfg["seconds"] = max(settings.MIN_SECONDS, min(settings.MAX_SECONDS, int(cfg["seconds"])))
     if not validHotkeySafe(cfg["hotkey"]):
         print(f'Hotkey "{cfg["hotkey"]}" isn\'t valid, using F8.')
@@ -92,24 +108,31 @@ def main():
     encoder = pickEncoder(ffmpeg) if cfg["encoder"] == "auto" else cfg["encoder"]
     print(f"Video:   {source}")
     print(f"Audio:   {audio or '(none - use --audio to pick one)'}")
-    print(f"Encoder: {encoder} @ {cfg['bitrate']} Mbps")
+    print(f"Encoder: {encoder}")
+
+    def bitrateFor(size, fps) -> int:
+        return autoBitrate(size, fps) if cfg["bitrate"] == "auto" else cfg["bitrate"]
 
     def makeBuffer(size, fps):
         inArgs = devices.inputArgs(source, None if audio == "test" else audio, size, fps)
-        return ReplayBuffer(ffmpeg, inArgs, audio is not None, encoder, cfg["bitrate"],
+        return ReplayBuffer(ffmpeg, inArgs, audio is not None, encoder, bitrateFor(size, fps),
                             fps or cfg["fps"], cfg["seconds"],
                             Path(tempfile.gettempdir()) / "cliptoonBuffer", Path(cfg["out"]))
 
-    # Not every device does 1080p60. Try the saved mode, then common ones,
-    # then whatever the device picks by itself.
-    modes = [(cfg["size"], cfg["fps"]), ("1920x1080", 60), ("1920x1080", 30),
-             ("1280x720", 60), ("1280x720", 30), (None, None)]
+    # Try the best mode first and step down until the device accepts one.
+    if source == devices.TEST_SOURCE:
+        modes = [("1920x1080" if cfg["size"] == "auto" else cfg["size"], cfg["fps"])]
+    elif cfg["size"] != "auto":
+        modes = [(cfg["size"], cfg["fps"])] + NORMAL_MODES + [(None, None)]
+    else:
+        modes = (HIGH_MODES if encoder != "libx264" else []) + NORMAL_MODES + [(None, None)]
     buf = None
     for size, fps in dict.fromkeys(modes):  # dedupe, keep order
         buf = makeBuffer(size, fps)
         buf.start()
         if buf.waitUntilRecording():
-            print(f"Mode:    {f'{size}@{fps}' if size else 'device default'}")
+            mode = f"{size}@{fps}" if size else "device default"
+            print(f"Mode:    {mode} @ {bitrateFor(size, fps)} Mbps")
             break
         buf.stop()
         print(f"  {size}@{fps} not supported, trying next..." if size else "  device default failed")
@@ -183,7 +206,7 @@ def main():
                 changeLength(rest.strip())
             elif cmd == "settings":
                 print(f"  hotkey: {prettyHotkey(cfg['hotkey'])}\n  length: {cfg['seconds']}s\n"
-                      f"  bitrate: {cfg['bitrate']} Mbps\n  folder: {cfg['out']}\n"
+                      f"  bitrate: {buf.bitrateMbps} Mbps ({cfg['bitrate']})\n  folder: {cfg['out']}\n"
                       f"  saved in: {settings.settingsPath()}")
             elif cmd in ("quit", "exit", "q"):
                 break
