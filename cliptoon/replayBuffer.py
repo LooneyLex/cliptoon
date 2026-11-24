@@ -58,6 +58,11 @@ class ReplayBuffer:
         self.stopEvent.clear()
         threading.Thread(target=self._cleanupLoop, daemon=True).start()
 
+    def setSeconds(self, seconds: int):
+        """Change clip length on the fly. Going longer fills up as recording continues."""
+        self.seconds = seconds
+        self.keep = -(-seconds // self.segSeconds)
+
     def isRunning(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 

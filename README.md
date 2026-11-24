@@ -20,7 +20,17 @@ python -m cliptoon --source test           # fake test pattern, no hardware
 
 Press **F8** (or Enter in the terminal) to save a clip. Clips go to `Videos\Cliptoon`.
 
-Options: `--seconds 60`, `--bitrate 40`, `--hotkey "<ctrl>+<f8>"`, `--audio "Device name"`, `--out folder`.
+### Changing the hotkey and clip length
+
+While it's running, type:
+- `key` and then press the new hotkey (Ctrl/Alt/Shift combos work)
+- `length 60` to make clips 60 seconds (5 to 300)
+- `settings` to see what's set
+
+Or pass them when starting: `--hotkey "<ctrl>+<f9>"`, `--seconds 60`.
+Other options: `--bitrate 40`, `--audio "Device name"`, `--out folder`, `--reset`.
+
+Settings are remembered between runs (`%APPDATA%\Cliptoon\settings.json`).
 
 ## How it works
 
