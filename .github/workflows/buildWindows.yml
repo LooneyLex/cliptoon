@@ -70,6 +70,13 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DMyAppVersion=$env:VERSION installer\cliptoonSetup.iss
           Get-Item dist\CliptoonSetup.exe | Select-Object Name, Length
 
+      - name: Test silent install (what in-app updates do)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\CliptoonSetup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Silent install failed (exit $($p.ExitCode))" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Cliptoon\Cliptoon.exe")) { throw "Cliptoon.exe not installed" }
+
       - uses: actions/upload-artifact@v5
         with:
           name: CliptoonSetup-${{ env.VERSION }}
