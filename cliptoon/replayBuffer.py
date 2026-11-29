@@ -4,6 +4,7 @@ FFmpeg writes short .ts segments to a temp folder. Old segments get deleted.
 Saving a clip = stitch the newest segments together with no re-encode (instant).
 """
 
+import shutil
 import subprocess
 import threading
 import time
@@ -88,6 +89,7 @@ class ReplayBuffer:
                 self.proc.kill()
         if getattr(self, "log", None):
             self.log.close()
+        shutil.rmtree(self.bufferDir, ignore_errors=True)  # temp chunks are useless now
 
     def lastLog(self, lines: int = 15) -> str:
         try:

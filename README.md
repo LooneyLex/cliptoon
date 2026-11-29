@@ -8,29 +8,32 @@ Works with any capture card that shows up as a webcam (pretty much all USB ones)
 ## Run it (Windows)
 
 ```
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-
-python -m cliptoon --list-devices          # see your capture card's name
-python -m cliptoon                         # auto-picks the capture card
-python -m cliptoon --source "Your Webcam"  # use a webcam for testing
-python -m cliptoon --source test           # fake test pattern, no hardware
+py -m pip install -r requirements.txt
+py -m cliptoon
 ```
 
-Press **F8** (or Enter in the terminal) to save a clip. Clips go to `Videos\Cliptoon`.
+That opens the app window. It finds your capture card and starts recording on its own.
+Press **F8** (anywhere, even with the game in front) to save the last 30 seconds.
+You'll hear a ding, and the clip shows up in the list and in `Videos\Cliptoon`.
 
-### Changing the hotkey and clip length
+In the window you can change the capture card, audio, clip length, hotkey (click it,
+then press the new key) and clip folder. Double-click a clip to play it.
+Settings are remembered (`%APPDATA%\Cliptoon\settings.json`).
 
-While it's running, type:
-- `key` and then press the new hotkey (Ctrl/Alt/Shift combos work)
-- `length 60` to make clips 60 seconds (5 to 300)
-- `settings` to see what's set
+No capture card handy? Pick **Test pattern** in the capture card list, or a webcam.
 
-Or pass them when starting: `--hotkey "<ctrl>+<f9>"`, `--seconds 60`.
-Other options: `--size 1920x1080` (lock a resolution), `--bitrate 40`, `--audio "Device name"`, `--out folder`, `--reset`.
+### Terminal mode
 
-Settings are remembered between runs (`%APPDATA%\Cliptoon\settings.json`).
+Everything also works without the window, by adding `--cli`:
+
+```
+py -m cliptoon --cli --list-devices
+py -m cliptoon --cli --source "Your Webcam" --seconds 60 --hotkey "<ctrl>+<f9>"
+```
+
+While it's running type `key` (rebind hotkey), `length 60`, `settings` or `quit`.
+Other options: `--size 1920x1080` (lock a resolution), `--bitrate 40`, `--audio "Device name"`,
+`--out folder`, `--reset`.
 
 ## How it works
 
@@ -46,7 +49,7 @@ then the device's own default, and uses the first one the capture card accepts.
 ## Roadmap
 
 1. ~~Replay buffer + hotkey~~
-2. App window + settings (PySide6)
+2. ~~App window + settings (PySide6)~~
 3. "Compress for Discord" button: shrink a clip under Discord's upload limit (GPU re-encode, pick target size)
 4. Installer for friends (PyInstaller)
 5. Full match recording

@@ -1,28 +1,20 @@
-"""Command-line version of Cliptoon. A real window (PySide6) comes later.
+"""Terminal version of Cliptoon (the app window is in gui.py).
 
-    python -m cliptoon --list-devices
-    python -m cliptoon                     # auto-pick capture card
-    python -m cliptoon --source "USB Video" --seconds 60
-    python -m cliptoon --source test       # fake input, no hardware
+    python -m cliptoon --cli --list-devices
+    python -m cliptoon --cli                       # auto-pick capture card
+    python -m cliptoon --cli --source "USB Video" --seconds 60
+    python -m cliptoon --cli --source test         # fake input, no hardware
 
 Settings (hotkey, clip length, etc.) are remembered between runs.
 Flags change them and get saved too.
 """
 
 import argparse
-import re
-import tempfile
 import threading
-from pathlib import Path
 
-from . import devices, settings
-from .ffmpegTools import autoBitrate, findFfmpeg, pickEncoder
+from . import devices, recorder, settings
+from .ffmpegTools import findFfmpeg, pickEncoder
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
-from .replayBuffer import ReplayBuffer
-
-# Tried top to bottom until one works. 4K/1440p only with a GPU encoder (CPU can't keep up).
-HIGH_MODES = [("3840x2160", 60), ("3840x2160", 30), ("2560x1440", 60)]
-NORMAL_MODES = [("1920x1080", 60), ("1920x1080", 30), ("1280x720", 60), ("1280x720", 30)]
 
 HELP = """Commands:
   Enter          save a clip
@@ -32,8 +24,8 @@ HELP = """Commands:
   quit           stop"""
 
 
-def parseArgs():
-    p = argparse.ArgumentParser(prog="cliptoon", description="Clip your capture card.")
+def parseArgs(argv=None):
+    p = argparse.ArgumentParser(prog="cliptoon --cli", description="Clip your capture card.")
     p.add_argument("--list-devices", action="store_true", help="show capture devices and quit")
     p.add_argument("--source", help='video device name, or "test" for a fake input')
     p.add_argument("--audio", help='audio device name, "auto", or "none"')
@@ -45,7 +37,7 @@ def parseArgs():
     p.add_argument("--hotkey", help='global hotkey, e.g. "<f8>" or "<ctrl>+<shift>+c"')
     p.add_argument("--out", help="clip folder")
     p.add_argument("--reset", action="store_true", help="forget saved settings")
-    return p.parse_args()
+    return p.parse_args(argv)
 
 
 def loadSettings(args) -> dict:
@@ -54,34 +46,14 @@ def loadSettings(args) -> dict:
         val = getattr(args, key, None)
         if val is not None:
             cfg[key] = val
-    if str(cfg["bitrate"]).lower() != "auto":
-        try:
-            cfg["bitrate"] = max(1, int(cfg["bitrate"]))
-        except ValueError:
-            print(f'Bitrate "{cfg["bitrate"]}" isn\'t a number, using auto.')
-            cfg["bitrate"] = "auto"
-    else:
-        cfg["bitrate"] = "auto"
-    if cfg["size"] != "auto" and not re.fullmatch(r"\d+x\d+", str(cfg["size"])):
-        print(f'Size "{cfg["size"]}" should look like 1920x1080, using auto.')
-        cfg["size"] = "auto"
-    cfg["seconds"] = max(settings.MIN_SECONDS, min(settings.MAX_SECONDS, int(cfg["seconds"])))
-    if not validHotkeySafe(cfg["hotkey"]):
-        print(f'Hotkey "{cfg["hotkey"]}" isn\'t valid, using F8.')
-        cfg["hotkey"] = settings.DEFAULTS["hotkey"]
+    for warning in recorder.cleanSettings(cfg):
+        print(warning)
     settings.save(cfg)
     return cfg
 
 
-def validHotkeySafe(combo: str) -> bool:
-    try:
-        return validHotkey(combo)
-    except Exception:
-        return True  # pynput not usable here; don't block on it
-
-
-def main():
-    args = parseArgs()
+def main(argv=None):
+    args = parseArgs(argv)
     cfg = loadSettings(args)
     ffmpeg = findFfmpeg()
     videos, audios = devices.listDevices(ffmpeg)
@@ -95,50 +67,19 @@ def main():
     if not source:
         print('No capture device found. Use --list-devices, or --source test for a fake input.')
         return
-
-    if source == devices.TEST_SOURCE:
-        audio = "test"
-    elif cfg["audio"] == "none":
-        audio = None
-    elif cfg["audio"] == "auto":
-        audio = devices.pickAudioFor(source, audios)
-    else:
-        audio = cfg["audio"]
+    audio = recorder.resolveAudio(source, cfg["audio"], audios)
 
     encoder = pickEncoder(ffmpeg) if cfg["encoder"] == "auto" else cfg["encoder"]
     print(f"Video:   {source}")
     print(f"Audio:   {audio or '(none - use --audio to pick one)'}")
     print(f"Encoder: {encoder}")
 
-    def bitrateFor(size, fps) -> int:
-        return autoBitrate(size, fps) if cfg["bitrate"] == "auto" else cfg["bitrate"]
-
-    def makeBuffer(size, fps):
-        inArgs = devices.inputArgs(source, None if audio == "test" else audio, size, fps)
-        return ReplayBuffer(ffmpeg, inArgs, audio is not None, encoder, bitrateFor(size, fps),
-                            fps or cfg["fps"], cfg["seconds"],
-                            Path(tempfile.gettempdir()) / "cliptoonBuffer", Path(cfg["out"]))
-
-    # Try the best mode first and step down until the device accepts one.
-    if source == devices.TEST_SOURCE:
-        modes = [("1920x1080" if cfg["size"] == "auto" else cfg["size"], cfg["fps"])]
-    elif cfg["size"] != "auto":
-        modes = [(cfg["size"], cfg["fps"])] + NORMAL_MODES + [(None, None)]
-    else:
-        modes = (HIGH_MODES if encoder != "libx264" else []) + NORMAL_MODES + [(None, None)]
-    buf = None
-    for size, fps in dict.fromkeys(modes):  # dedupe, keep order
-        buf = makeBuffer(size, fps)
-        buf.start()
-        if buf.waitUntilRecording():
-            mode = f"{size}@{fps}" if size else "device default"
-            print(f"Mode:    {mode} @ {bitrateFor(size, fps)} Mbps")
-            break
-        buf.stop()
-        print(f"  {size}@{fps} not supported, trying next..." if size else "  device default failed")
-    else:
-        print("FFmpeg failed to start:\n" + buf.lastLog())
+    try:
+        buf = recorder.startBuffer(ffmpeg, source, audio, encoder, cfg)
+    except RuntimeError as e:
+        print(e)
         return
+    print(f"Mode:    {buf.modeText}")
 
     saving = threading.Lock()
 
