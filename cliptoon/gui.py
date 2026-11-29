@@ -4,13 +4,13 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QIcon
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPointF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from . import __version__, compress, devices, recorder, settings
+from . import __version__, compress, devices, previews, recorder, settings
 from .ffmpegTools import findFfmpeg, pickEncoder
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 
@@ -18,6 +18,8 @@ TEST_LABEL = "Test pattern (no capture card)"
 # Bundled files live in sys._MEIPASS in the built .exe, else at the project root.
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / "assets"
 MAX_RECENT = 25
+THUMB_SIZE = QSize(160, 90)
+HOVER_DELAY_MS = 450   # how long the mouse rests on a clip before its preview plays
 
 
 class Bridge(QObject):
@@ -32,6 +34,8 @@ class Bridge(QObject):
     compressProgress = Signal(float)
     compressed = Signal(str, str)    # path, description
     compressFailed = Signal(str)
+    thumbReady = Signal(str, str)    # clip path, thumbnail path
+    framesReady = Signal(str, object)  # clip path, list of JPEG frames
 
 
 def ding():
@@ -41,6 +45,20 @@ def ding():
         winsound.MessageBeep(winsound.MB_OK)
     else:
         QApplication.beep()
+
+
+def placeholderIcon() -> QIcon:
+    """Grey box with a play triangle, shown until the real thumbnail is ready."""
+    pix = QPixmap(THUMB_SIZE)
+    pix.fill(QColor("#3a3a3a"))
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#9a9a9a"))
+    w, h = THUMB_SIZE.width(), THUMB_SIZE.height()
+    p.drawPolygon([QPointF(w / 2 - 10, h / 2 - 12), QPointF(w / 2 - 10, h / 2 + 12), QPointF(w / 2 + 12, h / 2)])
+    p.end()
+    return QIcon(pix)
 
 
 def runInBackground(fn):
@@ -79,6 +97,18 @@ class MainWindow(QWidget):
                                      self.detail.text()))
         self.bridge.compressed.connect(self.onCompressed)
         self.bridge.compressFailed.connect(self.onCompressFailed)
+        self.bridge.thumbReady.connect(self.onThumbReady)
+        self.bridge.framesReady.connect(self.onFramesReady)
+
+        # Clip thumbnails + hover previews (made in the background by FFmpeg).
+        self.previewMaker = previews.PreviewMaker(self.ffmpeg, self.bridge.thumbReady.emit,
+                                                  self.bridge.framesReady.emit)
+        self.placeholder = placeholderIcon()
+        self.hoverItem = None      # clip item under the mouse
+        self.playing = None        # (item, frames, index) while a preview plays
+        self.framesCache = {}      # clip path -> frames, for the last few hovered clips
+        self.hoverTimer = QTimer(self, singleShot=True, interval=HOVER_DELAY_MS, timeout=self.onHoverRest)
+        self.frameTimer = QTimer(self, interval=1000 // previews.PREVIEW_FPS, timeout=self.nextFrame)
 
         self.buildUi()
         self.refreshDevices()
@@ -163,6 +193,11 @@ class MainWindow(QWidget):
         buttons.addWidget(self.saveBtn)
 
         self.clipList = QListWidget()
+        self.clipList.setIconSize(THUMB_SIZE)
+        self.clipList.setSpacing(2)
+        self.clipList.setMouseTracking(True)
+        self.clipList.viewport().installEventFilter(self)
+        self.clipList.setMinimumHeight(3 * (THUMB_SIZE.height() + 8))
         self.clipList.itemDoubleClicked.connect(
             lambda item: QDesktopServices.openUrl(QUrl.fromLocalFile(item.data(Qt.UserRole))))
 
@@ -174,7 +209,7 @@ class MainWindow(QWidget):
         layout.addSpacing(8)
         layout.addLayout(buttons)
         layout.addSpacing(8)
-        layout.addWidget(QLabel("Recent clips (double-click to play):"))
+        layout.addWidget(QLabel("Recent clips (hover to preview, double-click to play):"))
         layout.addWidget(self.clipList, 1)
         self.compressBtn = QPushButton("Compress for Discord")
         self.compressBtn.setToolTip("Make a copy of the selected clip that fits your Discord upload "
@@ -334,12 +369,16 @@ class MainWindow(QWidget):
 
     def refreshClips(self, select: str | None = None):
         """Reload the clip list and select `select` (a path), or the newest clip."""
+        self.stopPreview()
+        self.hoverItem = None
         self.clipList.clear()
         folder = Path(self.cfg["out"])
         clips = sorted(folder.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True) if folder.exists() else []
-        for clip in clips[:MAX_RECENT]:
-            item = QListWidgetItem(f"{clip.name}    ({clip.stat().st_size / 1e6:.0f} MB)")
+        clips = clips[:MAX_RECENT]
+        for clip in clips:
+            item = QListWidgetItem(f"{clip.name}\n{clip.stat().st_size / 1e6:.0f} MB")
             item.setData(Qt.UserRole, str(clip))
+            self.setThumb(item)
             self.clipList.addItem(item)
             if str(clip) == select:
                 self.clipList.setCurrentItem(item)
@@ -347,6 +386,88 @@ class MainWindow(QWidget):
             self.clipList.setCurrentRow(0)
         for btn in (self.compressBtn, self.twitterBtn):
             btn.setEnabled(self.clipList.count() > 0 and not self.compressing)
+        self.previewMaker.setClips(clips)
+
+    # ---------- thumbnails + hover previews ----------
+
+    def setThumb(self, item):
+        """Show the clip's cached thumbnail, or the placeholder until it's made."""
+        try:
+            thumb = previews.thumbPath(Path(item.data(Qt.UserRole)))
+        except OSError:
+            thumb = None
+        icon = QIcon(str(thumb)) if thumb and thumb.exists() else self.placeholder
+        item.setIcon(icon)
+        item.setData(Qt.UserRole + 1, icon)
+
+    def itemForClip(self, clip: str):
+        for i in range(self.clipList.count()):
+            if self.clipList.item(i).data(Qt.UserRole) == clip:
+                return self.clipList.item(i)
+        return None
+
+    def onThumbReady(self, clip: str, thumb: str):
+        item = self.itemForClip(clip)
+        if item:
+            icon = QIcon(thumb)
+            item.setData(Qt.UserRole + 1, icon)
+            if not (self.playing and self.playing[0] is item):
+                item.setIcon(icon)
+
+    def eventFilter(self, obj, event):
+        if obj is self.clipList.viewport():
+            if event.type() == QEvent.MouseMove:
+                item = self.clipList.itemAt(event.position().toPoint())
+                if item is not self.hoverItem:
+                    self.stopPreview()
+                    self.hoverItem = item
+                    if item:
+                        self.hoverTimer.start()
+            elif event.type() == QEvent.Leave:
+                self.stopPreview()
+                self.hoverItem = None
+        return super().eventFilter(obj, event)
+
+    def onHoverRest(self):
+        item = self.hoverItem
+        if not item:
+            return
+        clip = item.data(Qt.UserRole)
+        if clip in self.framesCache:
+            self.playPreview(item, self.framesCache[clip])
+        else:
+            self.previewMaker.wantFrames(Path(clip))  # answers with onFramesReady
+
+    def onFramesReady(self, clip: str, frames: list):
+        if not frames:
+            return
+        self.framesCache[clip] = frames
+        while len(self.framesCache) > 4:  # keep memory small
+            self.framesCache.pop(next(iter(self.framesCache)))
+        if self.hoverItem and self.hoverItem.data(Qt.UserRole) == clip and not self.playing:
+            self.playPreview(self.hoverItem, frames)
+
+    def playPreview(self, item, frames):
+        self.playing = [item, frames, 0]
+        self.nextFrame()
+        self.frameTimer.start()
+
+    def nextFrame(self):
+        if not self.playing:
+            return
+        item, frames, i = self.playing
+        pix = QPixmap()
+        if pix.loadFromData(frames[i % len(frames)], "JPG"):
+            item.setIcon(QIcon(pix))
+        self.playing[2] = i + 1  # loops when it reaches the end
+
+    def stopPreview(self):
+        self.hoverTimer.stop()
+        self.frameTimer.stop()
+        if self.playing:
+            item = self.playing[0]
+            self.playing = None
+            item.setIcon(item.data(Qt.UserRole + 1) or self.placeholder)
 
     def updateFolderLabel(self):
         self.folderLabel.setText(self.cfg["out"])
@@ -466,6 +587,7 @@ class MainWindow(QWidget):
     # ---------- closing ----------
 
     def closeEvent(self, event):
+        self.previewMaker.stop()
         if self.hotkey:
             self.hotkey.stop()
         if self.buf:

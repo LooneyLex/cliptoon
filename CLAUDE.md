@@ -24,6 +24,9 @@ quality than the Switch's built-in clips, straight to the PC.
   concatenates the newest chunks with `-c copy` (instant, no quality loss)
 - `cliptoon/compress.py` - "Compress for Discord" (Free 20 MB / Nitro Basic 50 MB / Nitro 500 MB,
   limits checked Nov 2026), GPU re-encode, retries smaller if over, copies file to clipboard
+- `cliptoon/previews.py` - recent clips thumbnails + hover previews: FFmpeg makes a 320px JPEG and a
+  256px/15fps .mjpeg (back-to-back JPEGs, no video player needed) per clip on one low-priority
+  background thread, cached in `%APPDATA%\Cliptoon\previews`; the list flips frames on hover
 - `cliptoon/devices.py`, `ffmpegTools.py` (encoder pick NVENC > QSV > AMF > x264, hidden FFmpeg
   windows), `hotkeys.py` (pynput, click-to-rebind), `settings.py` (`%APPDATA%\Cliptoon\settings.json`)
 - `cliptoonApp.py` - PyInstaller entry point; `--selftest out.txt` records, saves and compresses a clip
