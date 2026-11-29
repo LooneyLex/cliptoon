@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 
+from .ffmpegTools import NO_STDIN
+
 TEST_SOURCE = "test"  # fake input: test pattern + beep, no hardware needed
 
 # Words that show up in lots of device names and don't help match a card to its audio.
@@ -30,7 +32,7 @@ def listDevices(ffmpeg: str) -> tuple[list[str], list[str]]:
 
 def _listDshow(ffmpeg: str) -> tuple[list[str], list[str]]:
     cmd = [ffmpeg, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]
-    out = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace").stderr
+    out = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", **NO_STDIN).stderr
     videos, audios, section = [], [], None
     for line in out.splitlines():
         if "Alternative name" in line:

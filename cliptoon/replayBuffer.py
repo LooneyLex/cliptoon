@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .ffmpegTools import encoderArgs
+from .ffmpegTools import HIDDEN, NO_STDIN, encoderArgs
 
 
 class ReplayBuffer:
@@ -55,7 +55,7 @@ class ReplayBuffer:
             str(self.bufferDir / "seg%06d.ts"),
         ]
         self.log = open(self.logPath, "w")
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=self.log, stderr=self.log)
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=self.log, stderr=self.log, **HIDDEN)
         self.stopEvent.clear()
         threading.Thread(target=self._cleanupLoop, daemon=True).start()
 
@@ -134,7 +134,7 @@ class ReplayBuffer:
             cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                    "-f", "concat", "-safe", "0", "-i", str(listFile),
                    "-c", "copy", "-movflags", "+faststart", str(out)]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, **NO_STDIN)
         if result.returncode != 0:
             raise RuntimeError(f"Saving clip failed:\n{result.stderr}")
         return out

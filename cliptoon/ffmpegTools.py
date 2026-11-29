@@ -5,6 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Extra args for every FFmpeg call: no console window popping up on Windows, and no
+# inherited stdin (a windowed .exe has none, which breaks subprocess otherwise).
+HIDDEN = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+NO_STDIN = {**HIDDEN, "stdin": subprocess.DEVNULL}
+
 # Tried in order: NVIDIA, Intel, AMD, then CPU as a last resort.
 ENCODERS = ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"]
 
@@ -33,7 +38,7 @@ def encoderWorks(ffmpeg: str, encoder: str) -> bool:
            "-f", "lavfi", "-i", "color=black:s=1280x720:r=30:d=0.5",
            "-c:v", encoder, "-f", "null", "-"]
     try:
-        return subprocess.run(cmd, capture_output=True, timeout=15).returncode == 0
+        return subprocess.run(cmd, capture_output=True, timeout=15, **NO_STDIN).returncode == 0
     except Exception:
         return False
 

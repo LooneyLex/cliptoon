@@ -5,16 +5,18 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtGui import QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from . import compress, devices, recorder, settings
+from . import __version__, compress, devices, recorder, settings
 from .ffmpegTools import findFfmpeg, pickEncoder
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 
 TEST_LABEL = "Test pattern (no capture card)"
+# Bundled files live in sys._MEIPASS in the built .exe, else at the project root.
+ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / "assets"
 MAX_RECENT = 25
 
 
@@ -48,7 +50,7 @@ def runInBackground(fn):
 class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Cliptoon")
+        self.setWindowTitle(f"Cliptoon {__version__}")
         self.setMinimumWidth(520)
 
         self.cfg = settings.load()
@@ -455,6 +457,11 @@ class MainWindow(QWidget):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Cliptoon")
+    app.setWindowIcon(QIcon(str(ASSETS / "cliptoonIcon.png")))
+    if sys.platform == "win32":
+        # Makes the taskbar show our icon instead of Python's.
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Cliptoon.App")
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

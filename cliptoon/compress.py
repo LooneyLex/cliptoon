@@ -9,7 +9,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from .ffmpegTools import encoderArgs
+from .ffmpegTools import NO_STDIN, encoderArgs
 
 # Discord upload limits in MB (checked Nov 2026: free went 10 -> 20 MB in Aug 2026).
 DISCORD_LIMITS = {
@@ -31,7 +31,7 @@ def limitLabel(tier: str) -> str:
 def probe(ffmpeg: str, path: Path) -> dict:
     """Duration (s), width, height, fps and whether there's audio, read from FFmpeg's output."""
     out = subprocess.run([ffmpeg, "-hide_banner", "-i", str(path)],
-                         capture_output=True, encoding="utf-8", errors="replace").stderr
+                         capture_output=True, encoding="utf-8", errors="replace", **NO_STDIN).stderr
     info = {"duration": 0.0, "width": 0, "height": 0, "fps": 60.0, "audio": "Audio:" in out}
     m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", out)
     if m:
@@ -107,7 +107,7 @@ def _encode(ffmpeg, encoder, src, out, videoKbps, audioKbps, height, fps, durati
            *(["-c:a", "aac", "-b:a", f"{audioKbps}k"] if audioKbps else ["-an"]),
            "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(out)]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            encoding="utf-8", errors="replace")
+                            encoding="utf-8", errors="replace", **NO_STDIN)
     for line in proc.stdout:
         if onProgress and line.startswith(("out_time_us=", "out_time_ms=")):  # both are microseconds
             try:

@@ -1,0 +1,72 @@
+"""Entry point for the packaged app (PyInstaller builds Cliptoon.exe from this).
+
+    Cliptoon.exe                      open the app window
+    Cliptoon.exe --selftest out.txt   check the build works (used by the GitHub build)
+"""
+
+import importlib
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+
+def selftest(reportPath: str) -> int:
+    """Record a few seconds of the test pattern, save a clip, compress it.
+    Writes a report (a windowed .exe has no console) and returns an exit code."""
+    lines = []
+    log = lines.append
+    try:
+        from cliptoon import __version__, compress, devices, recorder, settings
+        from cliptoon.ffmpegTools import findFfmpeg, pickEncoder
+        log(f"Cliptoon {__version__}")
+
+        importlib.import_module("cliptoon.gui")  # is PySide6 bundled correctly?
+        from pynput import keyboard
+        keyboard.HotKey.parse("<ctrl>+<f8>")
+        log("GUI + hotkey libraries load")
+
+        ffmpeg = findFfmpeg()
+        log(f"FFmpeg: {ffmpeg}")
+        if getattr(sys, "frozen", False) and not ffmpeg.startswith(sys._MEIPASS):
+            raise RuntimeError("Not using the bundled FFmpeg")
+
+        videos, audios = devices.listDevices(ffmpeg)
+        log(f"Devices: {len(videos)} video, {len(audios)} audio")
+
+        encoder = pickEncoder(ffmpeg)
+        log(f"Encoder: {encoder}")
+
+        work = Path(tempfile.mkdtemp(prefix="cliptoonSelftest"))
+        cfg = dict(settings.DEFAULTS, size="1280x720", fps=30, seconds=5, out=str(work))
+        buf = recorder.startBuffer(ffmpeg, devices.TEST_SOURCE, "test", encoder, cfg, log=log)
+        try:
+            time.sleep(7)
+            clip = buf.saveClip()
+        finally:
+            buf.stop()
+        info = compress.probe(ffmpeg, clip)
+        log(f"Clip: {clip.name}, {info['duration']:.1f}s, {info['width']}x{info['height']}, audio={info['audio']}")
+        if not 4 <= info["duration"] <= 8 or not info["audio"]:
+            raise RuntimeError("Clip looks wrong")
+
+        # The clip is already tiny, so call the encoder directly to test compressing.
+        small = work / "small.mp4"
+        compress._encode(ffmpeg, encoder, clip, small, 800, 64, 480, 30, info["duration"], None)
+        log(f"Compress: {small.stat().st_size / 1e6:.2f} MB at 480p30")
+        log("SELFTEST OK")
+        code = 0
+    except Exception:
+        log(traceback.format_exc())
+        log("SELFTEST FAILED")
+        code = 1
+    Path(reportPath).write_text("\n".join(lines), encoding="utf-8")
+    return code
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
+        sys.exit(selftest(sys.argv[2]))
+    from cliptoon.gui import main
+    main()
