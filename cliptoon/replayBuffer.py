@@ -50,7 +50,9 @@ class ReplayBuffer:
             "-g", str(self.fps * self.segSeconds),
             "-force_key_frames", f"expr:gte(t,n_forced*{self.segSeconds})",
             *audioArgs,
-            "-f", "segment", "-segment_time", str(self.segSeconds),
+            # time_delta: B-frames (CPU encoder) shift timestamps a hair, which made the
+            # first cut miss and the first chunk come out double length.
+            "-f", "segment", "-segment_time", str(self.segSeconds), "-segment_time_delta", "0.05",
             "-segment_format", "mpegts", "-reset_timestamps", "1",
             str(self.bufferDir / "seg%06d.ts"),
         ]

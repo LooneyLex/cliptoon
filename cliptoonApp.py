@@ -5,6 +5,7 @@
 """
 
 import importlib
+import re
 import sys
 import tempfile
 import time
@@ -44,6 +45,8 @@ def selftest(reportPath: str) -> int:
         try:
             time.sleep(7)
             clip = buf.saveClip()
+            speed = re.findall(r"speed=\s*([\d.]+)x", buf.lastLog(5))
+            log(f"Encoding speed: {speed[-1] + 'x' if speed else 'unknown'} (needs ~1x to keep up)")
         finally:
             buf.stop()
         info = compress.probe(ffmpeg, clip)
