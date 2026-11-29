@@ -4,6 +4,7 @@ FFmpeg writes short .ts segments to a temp folder. Old segments get deleted.
 Saving a clip = stitch the newest segments together with no re-encode (instant).
 """
 
+import re
 import shutil
 import subprocess
 import threading
@@ -12,6 +13,17 @@ from datetime import datetime
 from pathlib import Path
 
 from .ffmpegTools import HIDDEN, NO_STDIN, encoderArgs
+
+
+def nextClipPath(clipDir: Path, day: datetime | None = None) -> Path:
+    """Next free name for today, like "Cliptoon 2026-11-29 001.mp4".
+    Numbers start at 1 each day and are worked out from the files already in the
+    folder, so they carry on after a restart and never overwrite a clip."""
+    date = f"{(day or datetime.now()):%Y-%m-%d}"
+    pattern = re.compile(rf"cliptoon {date} (\d+)\b", re.IGNORECASE)
+    used = [int(m.group(1)) for f in Path(clipDir).glob("*") if (m := pattern.match(f.name))]
+    n = max(used, default=0) + 1
+    return Path(clipDir) / f"Cliptoon {date} {n:03d}.mp4"
 
 
 class ReplayBuffer:
@@ -132,7 +144,7 @@ class ReplayBuffer:
             parts = done[-self.keep:]
             listFile = self.bufferDir / "concat.txt"
             listFile.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts))
-            out = self.clipDir / f"cliptoon_{datetime.now():%Y-%m-%d_%H-%M-%S}.mp4"
+            out = nextClipPath(self.clipDir)
             cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                    "-f", "concat", "-safe", "0", "-i", str(listFile),
                    "-c", "copy", "-movflags", "+faststart", str(out)]
