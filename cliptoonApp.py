@@ -58,6 +58,8 @@ def selftest(reportPath: str) -> int:
         small = work / "small.mp4"
         compress._encode(ffmpeg, encoder, clip, small, 800, 64, 480, 30, info["duration"], None)
         log(f"Compress: {small.stat().st_size / 1e6:.2f} MB at 480p30")
+        twClip, twDesc = compress.compressForTwitter(ffmpeg, encoder, clip)
+        log(f"Compress for Twitter: {twDesc}")
         log("SELFTEST OK")
         code = 0
     except Exception:

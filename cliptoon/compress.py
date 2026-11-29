@@ -1,8 +1,11 @@
-"""Shrink a clip so it fits under Discord's upload limit.
+"""Shrink a clip so it fits under Discord's upload limit, or make a Twitter copy.
 
-Works out the bitrate that fits the size, lowers resolution/fps if that bitrate
-is too small for 1080p60 to look decent, encodes on the GPU, and retries a bit
-smaller if the result still comes out too big.
+Discord: works out the bitrate that fits the size, lowers resolution/fps if that
+bitrate is too small for 1080p60 to look decent, encodes on the GPU, and retries
+a bit smaller if the result still comes out too big.
+
+Twitter: fixed 1080p60 H.264/AAC at ~10 Mbps (Twitter re-encodes anyway, so more is wasted),
+trimmed to the last 2:20 if longer, since that's the free-account limit.
 """
 
 import re
@@ -21,6 +24,12 @@ DISCORD_LIMITS = {
 SAFETY = 0.92        # aim a bit under the limit (container overhead, MB vs MiB)
 MIN_KBPS = 250       # below this a clip is mush; tell the user to trim instead
 MAX_TRIES = 3
+
+# Twitter (free accounts, checked Nov 2026): 2:20 max, 512 MB max.
+TWITTER_MAX_SECONDS = 140
+TWITTER_MAX_MB = 512
+TWITTER_VIDEO_KBPS = 10000
+TWITTER_AUDIO_KBPS = 160
 
 
 def limitLabel(tier: str) -> str:
@@ -59,8 +68,8 @@ def pickShape(kbps: int, height: int, fps: float) -> tuple[int, int]:
     return h, round(f)
 
 
-def outputPath(src: Path) -> Path:
-    return src.with_name(f"{src.stem} discord.mp4")
+def outputPath(src: Path, suffix: str = "discord") -> Path:
+    return src.with_name(f"{src.stem} {suffix}.mp4")
 
 
 def compressClip(ffmpeg: str, encoder: str, src: Path, tier: str, onProgress=None) -> tuple[Path, str]:
@@ -99,11 +108,40 @@ def compressClip(ffmpeg: str, encoder: str, src: Path, tier: str, onProgress=Non
     raise RuntimeError(f"Couldn't get it under {limitMb} MB. Try trimming the clip.")
 
 
-def _encode(ffmpeg, encoder, src, out, videoKbps, audioKbps, height, fps, duration, onProgress):
-    # Tight peaks (maxFactor 1.2) so the size lands close to the target.
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
+def compressForTwitter(ffmpeg: str, encoder: str, src: Path, onProgress=None) -> tuple[Path, str]:
+    """Make a Twitter-ready copy next to the clip. Returns (path, short description)."""
+    src = Path(src)
+    info = probe(ffmpeg, src)
+    if info["duration"] <= 0:
+        raise RuntimeError("Couldn't read the clip's length.")
+
+    # Too long for Twitter: keep the end, that's where the play you clipped is.
+    start = max(0.0, info["duration"] - TWITTER_MAX_SECONDS)
+    duration = info["duration"] - start
+    height = min(info["height"] or 1080, 1080)
+    fps = min(round(info["fps"]), 60)
+    audioKbps = TWITTER_AUDIO_KBPS if info["audio"] else 0
+
+    out = outputPath(src, "twitter")
+    _encode(ffmpeg, encoder, src, out, TWITTER_VIDEO_KBPS, audioKbps, height, fps, duration,
+            onProgress, start=start, maxFactor=1.5)
+    size = out.stat().st_size
+    if size > TWITTER_MAX_MB * 1_000_000:  # shouldn't happen at 10 Mbps for 2:20 (~180 MB)
+        out.unlink(missing_ok=True)
+        raise RuntimeError(f"Came out over {TWITTER_MAX_MB} MB. Try trimming the clip.")
+    desc = f"{size / 1e6:.1f} MB, {height}p{fps}"
+    if start:
+        desc += f", trimmed to the last {TWITTER_MAX_SECONDS // 60}:{TWITTER_MAX_SECONDS % 60:02d} (Twitter's limit)"
+    return out, desc
+
+
+def _encode(ffmpeg, encoder, src, out, videoKbps, audioKbps, height, fps, duration, onProgress,
+            start: float = 0.0, maxFactor: float = 1.2):
+    # Tight peaks (maxFactor 1.2) by default so the size lands close to the target.
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+           *(["-ss", f"{start:.3f}"] if start else []), "-i", str(src),
            "-vf", f"scale=-2:{height},fps={fps}",
-           *encoderArgs(encoder, videoKbps, maxFactor=1.2),
+           *encoderArgs(encoder, videoKbps, maxFactor=maxFactor),
            *(["-c:a", "aac", "-b:a", f"{audioKbps}k"] if audioKbps else ["-an"]),
            "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(out)]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

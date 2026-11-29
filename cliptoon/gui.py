@@ -63,6 +63,7 @@ class MainWindow(QWidget):
         self.starting = False
         self.saving = threading.Lock()
         self.compressing = False
+        self.compressTarget = "Discord"
         self.hotkey = None
 
         self.bridge = Bridge()
@@ -74,7 +75,8 @@ class MainWindow(QWidget):
         self.bridge.hotkeyPressed.connect(self.saveClip)
         self.bridge.hotkeyCaptured.connect(self.onHotkeyCaptured)
         self.bridge.compressProgress.connect(
-            lambda f: self.setStatus(f"Compressing for Discord... {f:.0%}", "busy", self.detail.text()))
+            lambda f: self.setStatus(f"Compressing for {self.compressTarget}... {f:.0%}", "busy",
+                                     self.detail.text()))
         self.bridge.compressed.connect(self.onCompressed)
         self.bridge.compressFailed.connect(self.onCompressFailed)
 
@@ -177,8 +179,15 @@ class MainWindow(QWidget):
         self.compressBtn = QPushButton("Compress for Discord")
         self.compressBtn.setToolTip("Make a copy of the selected clip that fits your Discord upload "
                                     "limit, and copy it so you can paste it straight into Discord")
-        self.compressBtn.clicked.connect(self.compressSelected)
-        layout.addWidget(self.compressBtn)
+        self.compressBtn.clicked.connect(lambda: self.compressSelected("Discord"))
+        self.twitterBtn = QPushButton("Compress for Twitter")
+        self.twitterBtn.setToolTip("Make a 1080p60 copy of the selected clip that Twitter accepts "
+                             "(trimmed to the last 2:20 if longer), and copy it to the clipboard")
+        self.twitterBtn.clicked.connect(lambda: self.compressSelected("Twitter"))
+        compressRow = QHBoxLayout()
+        compressRow.addWidget(self.compressBtn)
+        compressRow.addWidget(self.twitterBtn)
+        layout.addLayout(compressRow)
         self.updateFolderLabel()
 
     def setStatus(self, text: str, kind: str, detail: str = ""):
@@ -336,7 +345,8 @@ class MainWindow(QWidget):
                 self.clipList.setCurrentItem(item)
         if self.clipList.count() and not self.clipList.currentItem():
             self.clipList.setCurrentRow(0)
-        self.compressBtn.setEnabled(self.clipList.count() > 0 and not self.compressing)
+        for btn in (self.compressBtn, self.twitterBtn):
+            btn.setEnabled(self.clipList.count() > 0 and not self.compressing)
 
     def updateFolderLabel(self):
         self.folderLabel.setText(self.cfg["out"])
@@ -371,21 +381,27 @@ class MainWindow(QWidget):
         self.cfg["discord"] = self.discordBox.currentData()
         settings.save(self.cfg)
 
-    def compressSelected(self):
+    def compressSelected(self, target: str = "Discord"):
         item = self.clipList.currentItem()
         if not item or self.compressing:
             return
         src, tier = Path(item.data(Qt.UserRole)), self.cfg["discord"]
         self.compressing = True
+        self.compressTarget = target
         self.compressBtn.setEnabled(False)
-        self.setStatus("Compressing for Discord...", "busy", self.detail.text())
+        self.twitterBtn.setEnabled(False)
+        self.setStatus(f"Compressing for {target}...", "busy", self.detail.text())
 
         def work():
             try:
                 if not self.encoder:
                     self.encoder = pickEncoder(self.ffmpeg) if self.cfg["encoder"] == "auto" else self.cfg["encoder"]
-                out, desc = compress.compressClip(self.ffmpeg, self.encoder, src, tier,
-                                                  onProgress=self.bridge.compressProgress.emit)
+                if target == "Twitter":
+                    out, desc = compress.compressForTwitter(self.ffmpeg, self.encoder, src,
+                                                      onProgress=self.bridge.compressProgress.emit)
+                else:
+                    out, desc = compress.compressClip(self.ffmpeg, self.encoder, src, tier,
+                                                      onProgress=self.bridge.compressProgress.emit)
                 self.bridge.compressed.emit(str(out), desc)
             except Exception as e:
                 self.bridge.compressFailed.emit(str(e))
@@ -394,17 +410,20 @@ class MainWindow(QWidget):
 
     def onCompressed(self, path: str, desc: str):
         self.compressing = False
+        self.compressTarget = "Discord"
         self.refreshClips(select=path)
-        # Put the file on the clipboard so Ctrl+V in Discord attaches it.
+        # Put the file on the clipboard so Ctrl+V in Discord (or Twitter) attaches it.
         data = QMimeData()
         data.setUrls([QUrl.fromLocalFile(path)])
         QApplication.clipboard().setMimeData(data)
         ding()
-        self.setStatus("Ready for Discord - paste it with Ctrl+V", "ok", f"{Path(path).name}: {desc}")
+        how = "paste it with Ctrl+V" if self.compressTarget == "Discord" else "paste or drag it into your post"
+        self.setStatus(f"Ready for {self.compressTarget} - {how}", "ok", f"{Path(path).name}: {desc}")
         self.backToRecordingStatusSoon(6000)
 
     def onCompressFailed(self, err: str):
         self.compressing = False
+        self.compressTarget = "Discord"
         self.refreshClips(select=str(self.clipList.currentItem().data(Qt.UserRole))
                           if self.clipList.currentItem() else None)
         self.setStatus("Couldn't compress", "error", err.splitlines()[0])
