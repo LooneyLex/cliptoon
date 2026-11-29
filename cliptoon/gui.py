@@ -4,13 +4,13 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QMimeData, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from . import devices, recorder, settings
+from . import compress, devices, recorder, settings
 from .ffmpegTools import findFfmpeg, pickEncoder
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 
@@ -27,6 +27,9 @@ class Bridge(QObject):
     saveFailed = Signal(str)
     hotkeyPressed = Signal()
     hotkeyCaptured = Signal(object)  # combo string, or None
+    compressProgress = Signal(float)
+    compressed = Signal(str, str)    # path, description
+    compressFailed = Signal(str)
 
 
 def ding():
@@ -57,6 +60,7 @@ class MainWindow(QWidget):
         self.buf = None
         self.starting = False
         self.saving = threading.Lock()
+        self.compressing = False
         self.hotkey = None
 
         self.bridge = Bridge()
@@ -67,6 +71,10 @@ class MainWindow(QWidget):
         self.bridge.saveFailed.connect(lambda err: self.setStatus("Couldn't save clip", "error", err))
         self.bridge.hotkeyPressed.connect(self.saveClip)
         self.bridge.hotkeyCaptured.connect(self.onHotkeyCaptured)
+        self.bridge.compressProgress.connect(
+            lambda f: self.setStatus(f"Compressing for Discord... {f:.0%}", "busy", self.detail.text()))
+        self.bridge.compressed.connect(self.onCompressed)
+        self.bridge.compressFailed.connect(self.onCompressFailed)
 
         self.buildUi()
         self.refreshDevices()
@@ -134,6 +142,14 @@ class MainWindow(QWidget):
         form.addRow("Clip hotkey:", self.hotkeyBtn)
         form.addRow("Clip folder:", folderRow)
 
+        self.discordBox = QComboBox()
+        for tier in compress.DISCORD_LIMITS:
+            self.discordBox.addItem(compress.limitLabel(tier), tier)
+        self.discordBox.setCurrentIndex(max(0, self.discordBox.findData(self.cfg["discord"])))
+        self.discordBox.setToolTip("Your Discord upload limit. Compressed clips are made to fit under it.")
+        self.discordBox.currentIndexChanged.connect(self.onDiscordChanged)
+        form.addRow("Discord size:", self.discordBox)
+
         self.startBtn = QPushButton("Start recording")
         self.startBtn.clicked.connect(self.toggleRecording)
         self.saveBtn = QPushButton("Save clip now")
@@ -156,6 +172,11 @@ class MainWindow(QWidget):
         layout.addSpacing(8)
         layout.addWidget(QLabel("Recent clips (double-click to play):"))
         layout.addWidget(self.clipList, 1)
+        self.compressBtn = QPushButton("Compress for Discord")
+        self.compressBtn.setToolTip("Make a copy of the selected clip that fits your Discord upload "
+                                    "limit, and copy it so you can paste it straight into Discord")
+        self.compressBtn.clicked.connect(self.compressSelected)
+        layout.addWidget(self.compressBtn)
         self.updateFolderLabel()
 
     def setStatus(self, text: str, kind: str, detail: str = ""):
@@ -298,9 +319,10 @@ class MainWindow(QWidget):
         ding()
         self.refreshClips()
         self.setStatus(f"Saved {Path(path).name}", "ok", "")
-        QTimer.singleShot(2500, lambda: self.buf and not self.saving.locked() and self.recordingStatus())
+        self.backToRecordingStatusSoon(2500)
 
-    def refreshClips(self):
+    def refreshClips(self, select: str | None = None):
+        """Reload the clip list and select `select` (a path), or the newest clip."""
         self.clipList.clear()
         folder = Path(self.cfg["out"])
         clips = sorted(folder.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True) if folder.exists() else []
@@ -308,6 +330,11 @@ class MainWindow(QWidget):
             item = QListWidgetItem(f"{clip.name}    ({clip.stat().st_size / 1e6:.0f} MB)")
             item.setData(Qt.UserRole, str(clip))
             self.clipList.addItem(item)
+            if str(clip) == select:
+                self.clipList.setCurrentItem(item)
+        if self.clipList.count() and not self.clipList.currentItem():
+            self.clipList.setCurrentRow(0)
+        self.compressBtn.setEnabled(self.clipList.count() > 0 and not self.compressing)
 
     def updateFolderLabel(self):
         self.folderLabel.setText(self.cfg["out"])
@@ -335,6 +362,56 @@ class MainWindow(QWidget):
         settings.save(self.cfg)
         if self.buf:
             self.buf.setSeconds(secs)
+
+    # ---------- discord ----------
+
+    def onDiscordChanged(self):
+        self.cfg["discord"] = self.discordBox.currentData()
+        settings.save(self.cfg)
+
+    def compressSelected(self):
+        item = self.clipList.currentItem()
+        if not item or self.compressing:
+            return
+        src, tier = Path(item.data(Qt.UserRole)), self.cfg["discord"]
+        self.compressing = True
+        self.compressBtn.setEnabled(False)
+        self.setStatus("Compressing for Discord...", "busy", self.detail.text())
+
+        def work():
+            try:
+                if not self.encoder:
+                    self.encoder = pickEncoder(self.ffmpeg) if self.cfg["encoder"] == "auto" else self.cfg["encoder"]
+                out, desc = compress.compressClip(self.ffmpeg, self.encoder, src, tier,
+                                                  onProgress=self.bridge.compressProgress.emit)
+                self.bridge.compressed.emit(str(out), desc)
+            except Exception as e:
+                self.bridge.compressFailed.emit(str(e))
+
+        runInBackground(work)
+
+    def onCompressed(self, path: str, desc: str):
+        self.compressing = False
+        self.refreshClips(select=path)
+        # Put the file on the clipboard so Ctrl+V in Discord attaches it.
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(path)])
+        QApplication.clipboard().setMimeData(data)
+        ding()
+        self.setStatus("Ready for Discord - paste it with Ctrl+V", "ok", f"{Path(path).name}: {desc}")
+        self.backToRecordingStatusSoon(6000)
+
+    def onCompressFailed(self, err: str):
+        self.compressing = False
+        self.refreshClips(select=str(self.clipList.currentItem().data(Qt.UserRole))
+                          if self.clipList.currentItem() else None)
+        self.setStatus("Couldn't compress", "error", err.splitlines()[0])
+        self.detail.setToolTip(err)
+        self.backToRecordingStatusSoon(8000)
+
+    def backToRecordingStatusSoon(self, ms: int):
+        QTimer.singleShot(ms, lambda: self.buf and not self.saving.locked()
+                          and not self.compressing and self.recordingStatus())
 
     # ---------- hotkey ----------
 

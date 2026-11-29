@@ -45,10 +45,10 @@ def pickEncoder(ffmpeg: str) -> str:
     raise RuntimeError("No working H.264 encoder found in FFmpeg.")
 
 
-def encoderArgs(encoder: str, bitrateMbps: int) -> list[str]:
-    """Video encoding args for a target bitrate (in Mbps)."""
-    br = f"{bitrateMbps}M"
-    rate = ["-b:v", br, "-maxrate", f"{int(bitrateMbps * 1.5)}M", "-bufsize", f"{bitrateMbps * 2}M"]
+def encoderArgs(encoder: str, kbps: int, maxFactor: float = 1.5) -> list[str]:
+    """Video encoding args for a target bitrate in kbps. maxFactor caps the peaks
+    (1.5 for recording; tighter when we need to hit a file size)."""
+    rate = ["-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * maxFactor)}k", "-bufsize", f"{kbps * 2}k"]
     presets = {
         "h264_nvenc": ["-preset", "p5", "-rc", "vbr", "-pix_fmt", "yuv420p"],
         "h264_qsv": ["-preset", "medium", "-pix_fmt", "nv12"],

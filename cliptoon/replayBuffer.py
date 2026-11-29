@@ -45,7 +45,7 @@ class ReplayBuffer:
         audioArgs = ["-c:a", "aac", "-b:a", "192k"] if self.hasAudio else ["-an"]
         cmd = [
             self.ffmpeg, "-hide_banner", "-y", *self.inArgs,
-            *encoderArgs(self.encoder, self.bitrateMbps),
+            *encoderArgs(self.encoder, self.bitrateMbps * 1000),
             # A keyframe at every segment boundary so segments can be cut cleanly.
             "-g", str(self.fps * self.segSeconds),
             "-force_key_frames", f"expr:gte(t,n_forced*{self.segSeconds})",

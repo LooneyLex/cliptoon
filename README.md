@@ -20,6 +20,13 @@ In the window you can change the capture card, audio, clip length, hotkey (click
 then press the new key) and clip folder. Double-click a clip to play it.
 Settings are remembered (`%APPDATA%\Cliptoon\settings.json`).
 
+### Sending clips on Discord
+
+Set **Discord size** to your plan: Free (20 MB), Nitro Basic (50 MB) or Nitro (500 MB).
+Pick a clip and hit **Compress for Discord**. It makes a `_discord.mp4` copy that fits,
+lowering resolution only if it has to, and copies it so you can just **Ctrl+V** in Discord.
+A 30s 1080p60 clip stays 1080p60 at 20 MB.
+
 No capture card handy? Pick **Test pattern** in the capture card list, or a webcam.
 
 ### Terminal mode
@@ -50,7 +57,7 @@ then the device's own default, and uses the first one the capture card accepts.
 
 1. ~~Replay buffer + hotkey~~
 2. ~~App window + settings (PySide6)~~
-3. "Compress for Discord" button: shrink a clip under Discord's upload limit (GPU re-encode, pick target size)
+3. ~~"Compress for Discord" button (Free / Nitro Basic / Nitro sizes)~~
 4. Installer for friends (PyInstaller)
 5. Full match recording
 6. Auto-detect deaths, splats, specials for VOD review

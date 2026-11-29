@@ -18,6 +18,7 @@ DEFAULTS = {
     "source": None,
     "audio": "auto",
     "out": str(Path.home() / "Videos" / "Cliptoon"),
+    "discord": "free",    # which Discord upload limit to compress for (see compress.DISCORD_LIMITS)
 }
 
 MIN_SECONDS, MAX_SECONDS = 5, 300
