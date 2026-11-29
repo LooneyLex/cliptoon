@@ -60,7 +60,7 @@ def pickShape(kbps: int, height: int, fps: float) -> tuple[int, int]:
 
 
 def outputPath(src: Path) -> Path:
-    return src.with_name(f"{src.stem}_discord.mp4")
+    return src.with_name(f"{src.stem} discord.mp4")
 
 
 def compressClip(ffmpeg: str, encoder: str, src: Path, tier: str, onProgress=None) -> tuple[Path, str]:

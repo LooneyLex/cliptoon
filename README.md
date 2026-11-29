@@ -29,7 +29,7 @@ Settings are remembered (`%APPDATA%\Cliptoon\settings.json`).
 ### Sending clips on Discord
 
 Set **Discord size** to your plan: Free (20 MB), Nitro Basic (50 MB) or Nitro (500 MB).
-Pick a clip and hit **Compress for Discord**. It makes a `_discord.mp4` copy that fits,
+Pick a clip and hit **Compress for Discord**. It makes a `... discord.mp4` copy that fits,
 lowering resolution only if it has to, and copies it so you can just **Ctrl+V** in Discord.
 A 30s 1080p60 clip stays 1080p60 at 20 MB.
 
