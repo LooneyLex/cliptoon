@@ -33,6 +33,12 @@ Pick a clip and hit **Compress for Discord**. It makes a `... discord.mp4` copy 
 lowering resolution only if it has to, and copies it so you can just **Ctrl+V** in Discord.
 A 30s 1080p60 clip stays 1080p60 at 20 MB.
 
+### Posting clips on Twitter
+
+Hit **Compress for Twitter** for a `... twitter.mp4` copy: 1080p60 H.264 at about 10 Mbps,
+the format Twitter handles best. Clips over 2:20 (the free-account limit) keep the last 2:20.
+It's copied to the clipboard too, or just drag it into your post.
+
 No capture card handy? Pick **Test pattern** in the capture card list, or a webcam.
 
 ### Terminal mode
