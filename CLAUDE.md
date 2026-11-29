@@ -1,0 +1,63 @@
+# Cliptoon
+
+Standalone Windows app that records from any capture card (made for Switch 2 / Splatoon) with an
+always-on replay buffer: press a hotkey to save the last N seconds as an MP4. The point is better
+quality than the Switch's built-in clips, straight to the PC.
+
+## Who it's for / decisions already made
+
+- For Splatoon players who **won't set up OBS**. Don't suggest OBS as the solution. Keep it
+  plug-and-play: auto-pick device, encoder, resolution, bitrate.
+- Windows first. Any capture card that shows up as a webcam (DirectShow) works.
+- Owner knows Python but wants Claude to write the code. Keep explanations short and casual.
+- No image generation. The icon (`assets/cliptoonIcon.*`) is a placeholder cropped from the owner's
+  own image until their bf makes a real logo; swap it in when given one.
+- New files are named in camelCase (tool-generated files keep their names).
+
+## Layout
+
+- `cliptoon/gui.py` - PySide6 window (default when run with no args)
+- `cliptoon/cli.py` - terminal mode (`--cli`)
+- `cliptoon/recorder.py` - shared startup: settings cleanup, audio pick, resolution ladder
+  (4K60 -> ... -> 720p30 -> device default; 4K/1440p skipped on CPU encoding)
+- `cliptoon/replayBuffer.py` - FFmpeg writes 2s .ts chunks to a per-session temp folder; saving
+  concatenates the newest chunks with `-c copy` (instant, no quality loss)
+- `cliptoon/compress.py` - "Compress for Discord" (Free 20 MB / Nitro Basic 50 MB / Nitro 500 MB,
+  limits checked Nov 2026), GPU re-encode, retries smaller if over, copies file to clipboard
+- `cliptoon/devices.py`, `ffmpegTools.py` (encoder pick NVENC > QSV > AMF > x264, hidden FFmpeg
+  windows), `hotkeys.py` (pynput, click-to-rebind), `settings.py` (`%APPDATA%\Cliptoon\settings.json`)
+- `cliptoonApp.py` - PyInstaller entry point; `--selftest out.txt` records, saves and compresses a clip
+- `installer/cliptoonSetup.iss` - Inno Setup, per-user install, no admin
+- `.github/workflows/buildWindows.yml` - builds + self-tests on Windows; tags `v*` publish a release
+
+## Dev
+
+```
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+py -m cliptoon                 # window
+py -m cliptoon --cli --source test   # fake input, no hardware
+```
+
+Microsoft Store Python + PySide6 hits the 260-char path limit outside a venv, so use the venv.
+
+Release: bump `__version__` in `cliptoon/__init__.py`, commit, `git tag v<version>`, push the tag.
+
+## Status (end of Nov 2026)
+
+Done: replay buffer + hotkey, app window, Discord compression, installer (v0.1.1 released).
+Tested only with a fake test pattern, a laptop webcam and CI. **Never tested yet with a real
+capture card / Switch 2 / real Splatoon footage, or pasting into Discord.** That's the next step.
+
+Things to check in real testing:
+- Which mode the card picks (status line shows it); fake-4K upscaling would mean locking 1080p
+- Capture card audio auto-pairing
+- Compression quality on real Splatoon footage at 20 MB
+- Hotkey rebind button, save ding, Ctrl+V into Discord
+
+Roadmap after that:
+5. Full match recording
+6. Auto-detect deaths, splats, specials for VOD review (OpenCV template matching on fixed HUD
+   regions; needs real recorded matches as reference)
+7. Live auto-clipping
