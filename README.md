@@ -5,7 +5,13 @@ Always recording in the background; press a key to save the last 30 seconds.
 
 Works with any capture card that shows up as a webcam (pretty much all USB ones).
 
-## Run it (Windows)
+## Install (Windows)
+
+Download **CliptoonSetup.exe** from the [latest release](https://github.com/LooneyLex/cliptoon/releases/latest) and run it.
+No admin needed. Windows may say "Windows protected your PC" because the app isn't signed:
+click **More info**, then **Run anyway**.
+
+## Run from source (Windows)
 
 ```
 py -m pip install -r requirements.txt
@@ -53,12 +59,18 @@ then the device's own default, and uses the first one the capture card accepts.
 4K/1440p are skipped when only CPU encoding is available. Bitrate scales with the mode
 (1080p60 = 35 Mbps, 4K60 = 92 Mbps). A 30s clip is ~130 MB at 1080p60, ~350 MB at 4K60.
 
+## Making a release
+
+Bump `__version__` in `cliptoon/__init__.py`, commit, then `git tag v<version> && git push --tags`.
+GitHub builds the installer, self-tests the app (records, saves and compresses a clip) and
+publishes the release.
+
 ## Roadmap
 
 1. ~~Replay buffer + hotkey~~
 2. ~~App window + settings (PySide6)~~
 3. ~~"Compress for Discord" button (Free / Nitro Basic / Nitro sizes)~~
-4. Installer for friends (PyInstaller)
+4. ~~Installer for friends (PyInstaller + Inno Setup, built on GitHub Actions)~~
 5. Full match recording
 6. Auto-detect deaths, splats, specials for VOD review
 7. Live auto-clipping
