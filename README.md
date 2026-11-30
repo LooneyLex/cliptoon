@@ -1,7 +1,7 @@
 # Cliptoon
 
-Clip Splatoon (or anything) straight from your capture card to your PC in good quality.
-Always recording in the background; press a key to save the last 30 seconds.
+Clip Splatoon (or anything) straight from your capture card to your PC in better quality.
+Always recording in the background; press a key to save the clip.
 
 Works with any capture card that shows up as a webcam (pretty much all USB ones).
 
@@ -39,8 +39,6 @@ Hit **Compress for Twitter** for a `... twitter.mp4` copy: 1080p60 H.264 at abou
 the format Twitter handles best. Clips over 2:20 (the free-account limit) keep the last 2:20.
 It's copied to the clipboard too, or just drag it into your post.
 
-No capture card handy? Pick **Test pattern** in the capture card list, or a webcam.
-
 ### Terminal mode
 
 Everything also works without the window, by adding `--cli`:
@@ -55,6 +53,7 @@ Other options: `--size 1920x1080` (lock a resolution), `--bitrate 40`, `--audio 
 `--out folder`, `--reset`.
 
 ## How it works
+Not gonna hold you, this is mostly vibecoded. If you don't like that, don't use it!
 
 FFmpeg records 2-second chunks to a temp folder and old chunks get deleted.
 Saving a clip stitches the newest chunks together with no re-encoding, so it's instant and loses no quality.
@@ -77,6 +76,6 @@ publishes the release.
 2. ~~App window + settings (PySide6)~~
 3. ~~"Compress for Discord" button (Free / Nitro Basic / Nitro sizes)~~
 4. ~~Installer for friends (PyInstaller + Inno Setup, built on GitHub Actions)~~
-5. Full match recording
-6. Auto-detect deaths, splats, specials for VOD review
-7. Live auto-clipping
+5. Full match recording?
+6. Auto-detect deaths, splats, specials for VOD review?
+7. Live auto-clipping?
