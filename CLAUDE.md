@@ -26,6 +26,8 @@ quality than the Switch's built-in clips, straight to the PC.
   limits checked Nov 2026), GPU re-encode, retries smaller if over, copies file to clipboard
 - `cliptoon/devices.py`, `ffmpegTools.py` (encoder pick NVENC > QSV > AMF > x264, hidden FFmpeg
   windows), `hotkeys.py` (pynput, click-to-rebind), `settings.py` (`%APPDATA%\Cliptoon\settings.json`)
+- `cliptoon/updater.py` - on launch checks the latest GitHub release; clicking the blue banner downloads
+  CliptoonSetup.exe and runs it `/SILENT /RELAUNCH=1` (the .iss reopens the app). Keep the Inno AppId!
 - `cliptoonApp.py` - PyInstaller entry point; `--selftest out.txt` records, saves and compresses a clip
 - `installer/cliptoonSetup.iss` - Inno Setup, per-user install, no admin
 - `.github/workflows/buildWindows.yml` - builds + self-tests on Windows; tags `v*` publish a release

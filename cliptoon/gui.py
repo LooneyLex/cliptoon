@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout
                                QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from . import __version__, compress, devices, recorder, settings
+from . import __version__, compress, devices, recorder, settings, updater
 from .ffmpegTools import findFfmpeg, pickEncoder
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 
@@ -32,6 +32,10 @@ class Bridge(QObject):
     compressProgress = Signal(float)
     compressed = Signal(str, str)    # path, description
     compressFailed = Signal(str)
+    updateFound = Signal(object)     # dict from updater.checkForUpdate
+    updateProgress = Signal(float)
+    updateReady = Signal(str)        # downloaded installer path
+    updateFailed = Signal(str)
 
 
 def ding():
@@ -79,6 +83,12 @@ class MainWindow(QWidget):
                                      self.detail.text()))
         self.bridge.compressed.connect(self.onCompressed)
         self.bridge.compressFailed.connect(self.onCompressFailed)
+        self.bridge.updateFound.connect(self.onUpdateFound)
+        self.bridge.updateProgress.connect(
+            lambda f: self.updateBtn.setText(f"Downloading update... {f:.0%}"))
+        self.bridge.updateReady.connect(self.onUpdateReady)
+        self.bridge.updateFailed.connect(self.onUpdateFailed)
+        self.pendingUpdate = None
 
         self.buildUi()
         self.refreshDevices()
@@ -94,9 +104,18 @@ class MainWindow(QWidget):
         if self.cfg["source"] == devices.TEST_SOURCE or self.deviceBox.currentData() != devices.TEST_SOURCE:
             QTimer.singleShot(0, self.startRecording)
 
+        # Look for a newer version on GitHub without slowing down startup.
+        runInBackground(lambda: (u := updater.checkForUpdate()) and self.bridge.updateFound.emit(u))
+
     # ---------- layout ----------
 
     def buildUi(self):
+        # Hidden until a newer release shows up on GitHub.
+        self.updateBtn = QPushButton()
+        self.updateBtn.setStyleSheet("background: #3a7bd5; color: white; font-weight: bold; padding: 6px;")
+        self.updateBtn.clicked.connect(self.installUpdate)
+        self.updateBtn.hide()
+
         self.status = QLabel()
         font = QFont()
         font.setPointSize(16)
@@ -167,6 +186,7 @@ class MainWindow(QWidget):
             lambda item: QDesktopServices.openUrl(QUrl.fromLocalFile(item.data(Qt.UserRole))))
 
         layout = QVBoxLayout(self)
+        layout.addWidget(self.updateBtn)
         layout.addWidget(self.status)
         layout.addWidget(self.detail)
         layout.addSpacing(8)
@@ -462,6 +482,51 @@ class MainWindow(QWidget):
         self.hotkeyBtn.setEnabled(True)
         if self.buf:
             self.recordingStatus()
+
+    # ---------- updates ----------
+
+    def onUpdateFound(self, update: dict):
+        self.pendingUpdate = update
+        how = "click to update" if updater.canSelfUpdate() and update["url"] else "click to download"
+        self.updateBtn.setText(f"Cliptoon {update['version']} is out - {how}")
+        self.updateBtn.setToolTip("Downloads and installs the new version, then reopens Cliptoon. "
+                                  "Your settings and clips stay put.")
+        self.updateBtn.show()
+
+    def installUpdate(self):
+        update = self.pendingUpdate
+        if not update:
+            return
+        if not (updater.canSelfUpdate() and update["url"]):
+            QDesktopServices.openUrl(QUrl(update["page"]))
+            return
+        if self.saving.locked() or self.compressing:
+            self.updateBtn.setText("Finishing your clip first - click again in a sec")
+            return
+        self.updateBtn.setEnabled(False)
+        self.updateBtn.setText("Downloading update...")
+
+        def work():
+            try:
+                path = updater.downloadInstaller(update, onProgress=self.bridge.updateProgress.emit)
+                self.bridge.updateReady.emit(str(path))
+            except Exception as e:
+                self.bridge.updateFailed.emit(str(e))
+
+        runInBackground(work)
+
+    def onUpdateReady(self, path: str):
+        self.updateBtn.setText("Installing update - Cliptoon will reopen in a moment")
+        try:
+            updater.runInstaller(Path(path))
+        except Exception as e:
+            self.onUpdateFailed(str(e))
+            return
+        self.close()  # stops recording + hotkey so the installer can replace the files
+
+    def onUpdateFailed(self, err: str):
+        self.updateBtn.setEnabled(True)
+        self.updateBtn.setText(f"Update didn't download ({err.splitlines()[0][:60]}) - click to retry")
 
     # ---------- closing ----------
 
