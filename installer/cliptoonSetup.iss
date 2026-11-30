@@ -42,3 +42,11 @@ Name: "{autodesktop}\Cliptoon"; Filename: "{app}\Cliptoon.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\Cliptoon.exe"; Description: "{cm:LaunchProgram,Cliptoon}"; Flags: nowait postinstall skipifsilent
+; In-app updates run this installer with /SILENT /RELAUNCH=1, so open the app again afterwards.
+Filename: "{app}\Cliptoon.exe"; Flags: nowait; Check: ShouldRelaunch
+
+[Code]
+function ShouldRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;
