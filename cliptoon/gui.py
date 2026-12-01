@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPointF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
@@ -67,6 +67,32 @@ def placeholderIcon() -> QIcon:
 
 def runInBackground(fn):
     threading.Thread(target=fn, daemon=True).start()
+
+
+class ClipList(QListWidget):
+    """Recent clips. Drag a clip out to drop the .mp4 into Discord, Explorer, a browser, etc."""
+    dragStarting = Signal(object)   # the item being dragged
+
+    def __init__(self):
+        super().__init__()
+        self.setDragEnabled(True)
+        self.setDragDropMode(QListWidget.DragOnly)
+        self.setDefaultDropAction(Qt.CopyAction)
+
+    def startDrag(self, supportedActions):
+        item = self.currentItem()
+        if not item:
+            return
+        self.dragStarting.emit(item)
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(item.data(Qt.UserRole))])  # a real file drop on Windows
+        drag = QDrag(self)
+        drag.setMimeData(data)
+        icon = item.data(Qt.UserRole + 1) or item.icon()
+        if not icon.isNull():
+            drag.setPixmap(icon.pixmap(self.iconSize()))
+        # Copy only, so dropping into Explorer never moves the clip out of the folder.
+        drag.exec(Qt.CopyAction)
 
 
 class MainWindow(QWidget):
@@ -211,7 +237,8 @@ class MainWindow(QWidget):
         buttons.addWidget(self.startBtn)
         buttons.addWidget(self.saveBtn)
 
-        self.clipList = QListWidget()
+        self.clipList = ClipList()
+        self.clipList.dragStarting.connect(self.onClipDrag)
         self.clipList.setIconSize(THUMB_SIZE)
         self.clipList.setSpacing(2)
         self.clipList.setMouseTracking(True)
@@ -229,7 +256,7 @@ class MainWindow(QWidget):
         layout.addSpacing(8)
         layout.addLayout(buttons)
         layout.addSpacing(8)
-        layout.addWidget(QLabel("Recent clips (hover to preview, double-click to play):"))
+        layout.addWidget(QLabel("Recent clips (hover to preview, double-click to play, drag into Discord):"))
         layout.addWidget(self.clipList, 1)
         self.compressBtn = QPushButton("Compress for Discord")
         self.compressBtn.setToolTip("Make a copy of the selected clip that fits your Discord upload "
@@ -488,6 +515,20 @@ class MainWindow(QWidget):
             item = self.playing[0]
             self.playing = None
             item.setIcon(item.data(Qt.UserRole + 1) or self.placeholder)
+
+    def onClipDrag(self, item):
+        self.stopPreview()
+        self.hoverItem = None
+        clip = Path(item.data(Qt.UserRole))
+        name, limitMb = compress.DISCORD_LIMITS.get(self.cfg["discord"], compress.DISCORD_LIMITS["free"])
+        try:
+            tooBig = clip.stat().st_size > limitMb * 1e6
+        except OSError:
+            tooBig = False
+        if tooBig:
+            self.setStatus(f"Heads up: {clip.name} is over the {name} {limitMb} MB limit",
+                           "error", "Hit Compress for Discord first, then drag the discord copy")
+            self.backToRecordingStatusSoon(6000)
 
     def updateFolderLabel(self):
         self.folderLabel.setText(self.cfg["out"])
