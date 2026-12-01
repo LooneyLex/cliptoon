@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 def selftest(reportPath: str) -> int:
-    """Record a few seconds of the test pattern, save a clip, compress it.
+    """Record a few seconds of the test pattern, save a clip, compress it, make its preview.
     Writes a report (a windowed .exe has no console) and returns an exit code."""
     lines = []
     log = lines.append
@@ -60,6 +60,15 @@ def selftest(reportPath: str) -> int:
         log(f"Compress: {small.stat().st_size / 1e6:.2f} MB at 480p30")
         twClip, twDesc = compress.compressForTwitter(ffmpeg, encoder, clip)
         log(f"Compress for Twitter: {twDesc}")
+
+        from cliptoon import previews
+        if not previews.makeThumb(ffmpeg, clip):
+            raise RuntimeError("Couldn't make a thumbnail")
+        preview = previews.makePreview(ffmpeg, clip)
+        frames = previews.loadFrames(preview) if preview else []
+        log(f"Preview: {len(frames)} frames")
+        if not frames:
+            raise RuntimeError("Couldn't make a hover preview")
         log("SELFTEST OK")
         code = 0
     except Exception:
