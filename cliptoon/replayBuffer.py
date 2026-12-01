@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .autoClip import FRAME_BYTES, FRAME_FPS, FRAME_H, FRAME_W
 from .ffmpegTools import HIDDEN, NO_STDIN, encoderArgs
 
 
@@ -45,6 +46,8 @@ class ReplayBuffer:
         self.lock = threading.Lock()
         self.stopEvent = threading.Event()
         self.logPath = self.bufferDir / "ffmpeg.log"
+        # Called with each small frame (raw BGR bytes, see autoClip.FRAME_*) for auto-clip.
+        self.onFrame = None
 
     # ---- recording ----
 
@@ -67,11 +70,16 @@ class ReplayBuffer:
             "-f", "segment", "-segment_time", str(self.segSeconds), "-segment_time_delta", "0.05",
             "-segment_format", "mpegts", "-reset_timestamps", "1",
             str(self.bufferDir / "seg%06d.ts"),
+            # Second output: a small, low-fps copy of the picture for auto-clip to look at.
+            "-map", "0:v", "-vf", f"fps={FRAME_FPS},scale={FRAME_W}:{FRAME_H}",
+            "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1",
         ]
         self.log = open(self.logPath, "w")
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=self.log, stderr=self.log, **HIDDEN)
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=self.log, **HIDDEN)
         self.stopEvent.clear()
         threading.Thread(target=self._cleanupLoop, daemon=True).start()
+        threading.Thread(target=self._frameLoop, args=(self.proc.stdout,), daemon=True).start()
 
     def setSeconds(self, seconds: int):
         """Change clip length on the fly. Going longer fills up as recording continues."""
@@ -110,6 +118,34 @@ class ReplayBuffer:
             return "\n".join(self.logPath.read_text(errors="replace").splitlines()[-lines:])
         except OSError:
             return ""
+
+    def _frameLoop(self, pipe):
+        """Always drain the frame pipe, even with auto-clip off (FFmpeg stalls otherwise).
+        The detector runs on its own thread and skips frames if it falls behind,
+        so a slow detector can never hold up the recording."""
+        latest = {"frame": None, "done": False}
+        ready = threading.Event()
+
+        def detect():
+            while ready.wait() and not latest["done"]:
+                ready.clear()
+                frame, latest["frame"] = latest["frame"], None
+                callback = self.onFrame
+                if frame and callback:
+                    try:
+                        callback(frame)
+                    except Exception:
+                        pass  # a broken detector must never kill recording
+
+        threading.Thread(target=detect, daemon=True).start()
+        while True:
+            frame = pipe.read(FRAME_BYTES)
+            if len(frame) < FRAME_BYTES:
+                break  # FFmpeg stopped
+            latest["frame"] = frame
+            ready.set()
+        latest["done"] = True
+        ready.set()
 
     # ---- segments ----
 

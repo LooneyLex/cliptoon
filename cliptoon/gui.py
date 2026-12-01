@@ -6,11 +6,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPointF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QListWidget, QListWidgetItem, QPushButton,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
 from . import __version__, compress, devices, previews, recorder, settings, updater
+from .autoClip import EVENTS, AutoClipper
+from .splatoonEvents import SplatoonDetector
 from .ffmpegTools import findFfmpeg, pickEncoder
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 
@@ -30,6 +32,7 @@ class Bridge(QObject):
     saved = Signal(str)
     saveFailed = Signal(str)
     hotkeyPressed = Signal()
+    autoTriggered = Signal(str)     # event name
     hotkeyCaptured = Signal(object)  # combo string, or None
     compressProgress = Signal(float)
     compressed = Signal(str, str)    # path, description
@@ -87,6 +90,7 @@ class MainWindow(QWidget):
         self.compressing = False
         self.compressTarget = "Discord"
         self.hotkey = None
+        self.autoSaveReason = None
 
         self.bridge = Bridge()
         self.bridge.started.connect(self.onStarted)
@@ -95,6 +99,7 @@ class MainWindow(QWidget):
         self.bridge.saved.connect(self.onSaved)
         self.bridge.saveFailed.connect(lambda err: self.setStatus("Couldn't save clip", "error", err))
         self.bridge.hotkeyPressed.connect(self.saveClip)
+        self.bridge.autoTriggered.connect(lambda event: self.saveClip(auto=event))
         self.bridge.hotkeyCaptured.connect(self.onHotkeyCaptured)
         self.bridge.compressProgress.connect(
             lambda f: self.setStatus(f"Compressing for {self.compressTarget}... {f:.0%}", "busy",
@@ -119,6 +124,7 @@ class MainWindow(QWidget):
         self.bridge.updateReady.connect(self.onUpdateReady)
         self.bridge.updateFailed.connect(self.onUpdateFailed)
         self.pendingUpdate = None
+        self.autoClipper = AutoClipper(SplatoonDetector(), self.bridge.autoTriggered.emit)
 
         self.buildUi()
         self.refreshDevices()
@@ -195,6 +201,30 @@ class MainWindow(QWidget):
         form.addRow("Clip hotkey:", self.hotkeyBtn)
         form.addRow("Clip folder:", folderRow)
 
+        # Auto-clip: on/off switch plus which Splatoon events should save a clip.
+        self.autoBox = QCheckBox("Save clips by itself when:")
+        self.autoBox.setChecked(self.cfg["autoClip"])
+        self.autoBox.toggled.connect(self.onAutoClipChanged)
+        self.eventBoxes = {}
+        eventRow = QHBoxLayout()
+        for event, label in EVENTS.items():
+            box = QCheckBox(label)
+            box.setChecked(event in self.cfg["autoEvents"])
+            box.toggled.connect(self.onAutoClipChanged)
+            self.eventBoxes[event] = box
+            eventRow.addWidget(box)
+        eventRow.addStretch(1)
+        autoCol = QVBoxLayout()
+        autoCol.addWidget(self.autoBox)
+        autoCol.addLayout(eventRow)
+        if not SplatoonDetector.ready():
+            self.autoBox.setChecked(False)
+            note = "Coming soon: needs real Splatoon footage to learn the HUD"
+            for w in (self.autoBox, *self.eventBoxes.values()):
+                w.setEnabled(False)
+                w.setToolTip(note)
+        form.addRow("Auto-clip:", autoCol)
+
         self.discordBox = QComboBox()
         for tier in compress.DISCORD_LIMITS:
             self.discordBox.addItem(compress.limitLabel(tier), tier)
@@ -254,8 +284,9 @@ class MainWindow(QWidget):
 
     def recordingStatus(self):
         audio = getattr(self.buf, "audioName", None)
+        auto = " · auto-clip on" if self.autoClipper.enabled else ""
         self.setStatus(f"Recording - press {prettyHotkey(self.cfg['hotkey'])} to clip", "recording",
-                       f"{self.buf.modeText} · {self.encoder} · audio: {audio or 'none'}")
+                       f"{self.buf.modeText} · {self.encoder} · audio: {audio or 'none'}{auto}")
 
     def updateControls(self):
         busy = self.buf is not None or self.starting
@@ -337,6 +368,8 @@ class MainWindow(QWidget):
     def onStarted(self, buf):
         self.starting = False
         self.buf = buf
+        buf.onFrame = self.autoClipper.onFrame
+        self.applyAutoClip()
         self.updateControls()
         self.recordingStatus()
 
@@ -365,11 +398,13 @@ class MainWindow(QWidget):
 
     # ---------- clips ----------
 
-    def saveClip(self):
+    def saveClip(self, auto: str | None = None):
+        """auto = the event that triggered it (e.g. "splat"), or None if you pressed the key."""
         buf = self.buf
         if not buf or not self.saving.acquire(blocking=False):
             return  # not recording, or already saving (ignore double presses)
-        self.setStatus("Saving clip...", "busy", self.detail.text())
+        self.autoSaveReason = auto
+        self.setStatus("Auto-clipping..." if auto else "Saving clip...", "busy", self.detail.text())
 
         def work():
             try:
@@ -384,7 +419,9 @@ class MainWindow(QWidget):
     def onSaved(self, path: str):
         ding()
         self.refreshClips()
-        self.setStatus(f"Saved {Path(path).name}", "ok", "")
+        reason = self.autoSaveReason
+        self.setStatus(f"{'Auto-saved' if reason else 'Saved'} {Path(path).name}", "ok",
+                       f'Auto-clip: "{EVENTS[reason]}"' if reason else "")
         self.backToRecordingStatusSoon(2500)
 
     def refreshClips(self, select: str | None = None):
@@ -515,6 +552,21 @@ class MainWindow(QWidget):
         settings.save(self.cfg)
         if self.buf:
             self.buf.setSeconds(secs)
+
+    # ---------- auto-clip ----------
+
+    def onAutoClipChanged(self):
+        self.cfg["autoClip"] = self.autoBox.isChecked()
+        self.cfg["autoEvents"] = [e for e, box in self.eventBoxes.items() if box.isChecked()]
+        settings.save(self.cfg)
+        self.applyAutoClip()
+        if self.buf and not self.saving.locked() and not self.compressing:
+            self.recordingStatus()
+
+    def applyAutoClip(self):
+        self.autoClipper.wanted = set(self.cfg["autoEvents"])
+        self.autoClipper.enabled = (self.cfg["autoClip"] and SplatoonDetector.ready()
+                                    and bool(self.cfg["autoEvents"]))
 
     # ---------- discord ----------
 

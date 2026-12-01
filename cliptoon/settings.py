@@ -18,6 +18,8 @@ DEFAULTS = {
     "source": None,
     "audio": "auto",
     "out": str(Path.home() / "Videos" / "Cliptoon"),
+    "autoClip": False,    # save clips by itself when Splatoon events happen
+    "autoEvents": ["splat", "special", "win"],  # which events (see autoClip.EVENTS)
     "discord": "free",    # which Discord upload limit to compress for (see compress.DISCORD_LIMITS)
 }
 

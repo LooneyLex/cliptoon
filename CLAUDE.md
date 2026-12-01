@@ -22,6 +22,10 @@ quality than the Switch's built-in clips, straight to the PC.
   (4K60 -> ... -> 720p30 -> device default; 4K/1440p skipped on CPU encoding)
 - `cliptoon/replayBuffer.py` - FFmpeg writes 2s .ts chunks to a per-session temp folder; saving
   concatenates the newest chunks with `-c copy` (instant, no quality loss)
+- `cliptoon/autoClip.py` - auto-clip: FFmpeg's second output pipes small 960x540@5fps BGR frames;
+  `AutoClipper` turns detector events into saves (4s after the event, 15s cooldown). Lex picked
+  Splatoon events only (no audio trigger). `splatoonEvents.py` is the HUD detector, a stub
+  (`ready()` False, toggle greyed out) until reference images come from real footage
 - `cliptoon/compress.py` - "Compress for Discord" (Free 20 MB / Nitro Basic 50 MB / Nitro 500 MB,
   limits checked Nov 2026), GPU re-encode, retries smaller if over, copies file to clipboard
 - `cliptoon/previews.py` - recent clips thumbnails + hover previews: FFmpeg makes a 320px JPEG and a

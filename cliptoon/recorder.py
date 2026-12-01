@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from . import devices, settings
+from .autoClip import EVENTS
 from .ffmpegTools import autoBitrate
 from .hotkeys import validHotkey
 from .replayBuffer import ReplayBuffer
@@ -54,6 +55,10 @@ def cleanSettings(cfg: dict) -> list[str]:
     if not ok:
         warnings.append(f'Hotkey "{cfg["hotkey"]}" isn\'t valid, using F8.')
         cfg["hotkey"] = settings.DEFAULTS["hotkey"]
+    cfg["autoClip"] = bool(cfg["autoClip"])
+    if not isinstance(cfg["autoEvents"], list):
+        cfg["autoEvents"] = list(settings.DEFAULTS["autoEvents"])
+    cfg["autoEvents"] = [e for e in cfg["autoEvents"] if e in EVENTS]
     return warnings
 
 
