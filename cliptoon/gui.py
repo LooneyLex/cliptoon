@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout
 
 from . import __version__, compress, devices, previews, recorder, settings, updater
 from .ffmpegTools import findFfmpeg, pickEncoder
+from .gameWindow import GameWindow
+from .liveFeed import LiveFeed
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 
 TEST_LABEL = "Test pattern (no capture card)"
@@ -121,6 +123,10 @@ class MainWindow(QWidget):
         self.bridge.updateFailed.connect(self.onUpdateFailed)
         self.pendingUpdate = None
 
+        # Live copy of the game for the game window (what you share on Discord).
+        self.liveFeed = LiveFeed()
+        self.gameWindow = None
+
         self.buildUi()
         self.refreshDevices()
         self.refreshClips()
@@ -211,6 +217,11 @@ class MainWindow(QWidget):
         buttons = QHBoxLayout()
         buttons.addWidget(self.startBtn)
         buttons.addWidget(self.saveBtn)
+        self.gameBtn = QPushButton("Game window")
+        self.gameBtn.setToolTip("Show the live game with sound. To stream on Discord, Go Live and share "
+                                "this window instead of picking the capture card as your camera.")
+        self.gameBtn.clicked.connect(self.openGameWindow)
+        buttons.addWidget(self.gameBtn)
 
         self.clipList = QListWidget()
         self.clipList.setIconSize(THUMB_SIZE)
@@ -328,7 +339,7 @@ class MainWindow(QWidget):
                     self.encoder = pickEncoder(self.ffmpeg) if self.cfg["encoder"] == "auto" else self.cfg["encoder"]
                 buf = recorder.startForSource(self.ffmpeg, source, self.cfg["audio"], self.videos,
                                               self.audios, self.encoder, self.cfg,
-                                              log=self.bridge.progress.emit)
+                                              log=self.bridge.progress.emit, live=self.liveFeed)
                 self.bridge.started.emit(buf)
             except Exception as e:
                 self.bridge.startFailed.emit(str(e))
@@ -653,12 +664,22 @@ class MainWindow(QWidget):
 
     # ---------- closing ----------
 
+    def openGameWindow(self):
+        if not self.gameWindow:
+            self.gameWindow = GameWindow(self.liveFeed)
+        self.gameWindow.showNormal()
+        self.gameWindow.raise_()
+        self.gameWindow.activateWindow()
+
     def closeEvent(self, event):
+        if self.gameWindow:
+            self.gameWindow.close()
         self.previewMaker.stop()
         if self.hotkey:
             self.hotkey.stop()
         if self.buf:
             self.buf.stop()
+        self.liveFeed.close()
         event.accept()
 
 
