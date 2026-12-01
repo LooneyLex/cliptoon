@@ -20,8 +20,6 @@ quality than the Switch's built-in clips, straight to the PC.
 - `cliptoon/cli.py` - terminal mode (`--cli`)
 - `cliptoon/recorder.py` - shared startup: settings cleanup, audio pick, resolution ladder
   (4K60 -> ... -> 720p30 -> device default; 4K/1440p skipped on CPU encoding)
-  Windows lets only one app open a capture card, so if the card is busy (user is streaming) it
-  falls back to the stream app's virtual camera (OBS/Streamlabs/XSplit) + the card's shared audio input
 - `cliptoon/liveFeed.py` + `gameWindow.py` - "Game window": the recording FFmpeg also sends 720p BGRA
   frames + PCM sound over two localhost sockets; the window draws them and plays sound (sounddevice)
   while open. Lex streams by sharing this window in Discord Go Live, since Discord can't open the card too

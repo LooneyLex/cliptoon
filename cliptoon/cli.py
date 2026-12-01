@@ -67,16 +67,18 @@ def main(argv=None):
     if not source:
         print('No capture device found. Use --list-devices, or --source test for a fake input.')
         return
+    audio = recorder.resolveAudio(source, cfg["audio"], audios)
+
     encoder = pickEncoder(ffmpeg) if cfg["encoder"] == "auto" else cfg["encoder"]
+    print(f"Video:   {source}")
+    print(f"Audio:   {audio or '(none - use --audio to pick one)'}")
     print(f"Encoder: {encoder}")
 
     try:
-        buf = recorder.startForSource(ffmpeg, source, cfg["audio"], videos, audios, encoder, cfg)
+        buf = recorder.startBuffer(ffmpeg, source, audio, encoder, cfg)
     except RuntimeError as e:
         print(e)
         return
-    print(f"Video:   {buf.sourceName}")
-    print(f"Audio:   {buf.audioName or '(none - use --audio to pick one)'}")
     print(f"Mode:    {buf.modeText}")
 
     saving = threading.Lock()

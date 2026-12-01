@@ -75,9 +75,6 @@ def bitrateFor(cfg: dict, size, fps) -> int:
 def modesToTry(cfg: dict, source: str, encoder: str) -> list:
     if source == devices.TEST_SOURCE:
         modes = [("1920x1080" if cfg["size"] == "auto" else cfg["size"], cfg["fps"])]
-    elif devices.isVirtualCam(source):
-        # A virtual cam only sends what the stream app outputs; asking for other modes just fails.
-        modes = [(None, None)]
     elif cfg["size"] != "auto":
         modes = [(cfg["size"], cfg["fps"])] + NORMAL_MODES + [(None, None)]
     else:
@@ -106,42 +103,3 @@ def startBuffer(ffmpeg: str, source: str, audio: str | None, encoder: str, cfg: 
         buf.stop()
         log(f"  {size}@{fps} not supported, trying next..." if size else "  device default failed")
     raise RuntimeError("FFmpeg failed to start:\n" + lastLog)
-
-
-def startForSource(ffmpeg: str, source: str, audioChoice: str, videos: list[str], audios: list[str],
-                   encoder: str, cfg: dict, log=print, live=None) -> ReplayBuffer:
-    """Start recording from source. If the capture card is busy (a streaming app has it open,
-    and Windows only lets one app use a card at a time), record from the streaming app's
-    virtual camera instead. The returned buffer has .sourceName and .audioName."""
-    try:
-        return _startWithAudio(ffmpeg, source, resolveAudio(source, audioChoice, audios),
-                               encoder, cfg, log, live, retryMuted=False)
-    except RuntimeError as cardError:
-        cam = devices.pickVirtualCam(videos)
-        if source == devices.TEST_SOURCE or devices.isVirtualCam(source) or not cam:
-            raise cardError
-        log(f"  Capture card busy, trying {cam}...")
-        # "auto" audio pairs the cam with the card's audio input, which Windows lets apps share.
-        try:
-            buf = _startWithAudio(ffmpeg, cam, resolveAudio(cam, audioChoice, audios), encoder, cfg,
-                                  log, live)
-        except RuntimeError:
-            raise cardError
-        buf.modeText += f" · via {cam}"
-        return buf
-
-
-def _startWithAudio(ffmpeg, source, audio, encoder, cfg, log, live, retryMuted=True) -> ReplayBuffer:
-    """startBuffer. With retryMuted, if the audio device is what's failing, record without
-    sound rather than not at all."""
-    try:
-        buf = startBuffer(ffmpeg, source, audio, encoder, cfg, log, live)
-    except RuntimeError:
-        if not retryMuted or audio in (None, "test"):
-            raise
-        log("  Trying without audio...")
-        buf = startBuffer(ffmpeg, source, None, encoder, cfg, log, live)
-        audio = None
-    buf.sourceName = source
-    buf.audioName = "test tone" if audio == "test" else audio
-    return buf
