@@ -81,6 +81,7 @@ class MainWindow(QWidget):
         self.ffmpeg = findFfmpeg()
         self.encoder = None
         self.audios: list[str] = []
+        self.videos: list[str] = []
         self.buf = None
         self.starting = False
         self.saving = threading.Lock()
@@ -270,6 +271,7 @@ class MainWindow(QWidget):
 
     def refreshDevices(self):
         videos, self.audios = devices.listDevices(self.ffmpeg)
+        self.videos = videos
         want = self.cfg["source"] if self.cfg["source"] in videos + [devices.TEST_SOURCE] else devices.pickVideo(videos)
 
         self.deviceBox.blockSignals(True)
@@ -324,10 +326,9 @@ class MainWindow(QWidget):
             try:
                 if not self.encoder:
                     self.encoder = pickEncoder(self.ffmpeg) if self.cfg["encoder"] == "auto" else self.cfg["encoder"]
-                audio = recorder.resolveAudio(source, self.cfg["audio"], self.audios)
-                buf = recorder.startBuffer(self.ffmpeg, source, audio, self.encoder, self.cfg,
-                                           log=self.bridge.progress.emit)
-                buf.audioName = "test tone" if audio == "test" else audio
+                buf = recorder.startForSource(self.ffmpeg, source, self.cfg["audio"], self.videos,
+                                              self.audios, self.encoder, self.cfg,
+                                              log=self.bridge.progress.emit)
                 self.bridge.started.emit(buf)
             except Exception as e:
                 self.bridge.startFailed.emit(str(e))
@@ -344,7 +345,8 @@ class MainWindow(QWidget):
         self.starting = False
         self.updateControls()
         self.setStatus("Couldn't start recording", "error",
-                       "Is the capture card in use by another app (OBS, Discord, the camera app)?")
+                       "Is the capture card in use by another app? If you're streaming, hit "
+                       "Start Virtual Camera in your stream app and Cliptoon will record from that.")
         self.detail.setToolTip(err)
 
     def stopRecording(self):

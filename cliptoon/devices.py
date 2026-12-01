@@ -19,6 +19,19 @@ GENERIC_WORDS = {"usb", "video", "audio", "capture", "device", "digital", "inter
 # Names that usually mean "this is a capture card", used to pick a default device.
 CARD_HINTS = ["capture", "elgato", "avermedia", "cam link", "hdmi", "usb video",
               "game", "live gamer", "razer ripsaw", "magewell", "genki"]
+# Fake webcams that streaming apps make (OBS, Streamlabs, XSplit...). A capture card can only be
+# opened by one app at a time, so while streaming Cliptoon records the stream app's virtual camera.
+VIRTUAL_CAM_HINTS = ["virtual cam", "virtual webcam", "obs-camera", "vcam"]
+
+
+def isVirtualCam(name: str | None) -> bool:
+    return bool(name) and any(h in name.lower() for h in VIRTUAL_CAM_HINTS)
+
+
+def pickVirtualCam(videos: list[str]) -> str | None:
+    """The streaming app's virtual camera, preferring OBS's."""
+    cams = [v for v in videos if isVirtualCam(v)]
+    return next((v for v in cams if "obs" in v.lower()), cams[0] if cams else None)
 
 
 def listDevices(ffmpeg: str) -> tuple[list[str], list[str]]:
@@ -54,15 +67,19 @@ def _listDshow(ffmpeg: str) -> tuple[list[str], list[str]]:
 
 
 def pickVideo(videos: list[str]) -> str | None:
-    """Prefer something that looks like a capture card, else the first device."""
-    for v in videos:
+    """Prefer something that looks like a capture card, else the first real device."""
+    real = [v for v in videos if not isVirtualCam(v)]
+    for v in real:
         if any(h in v.lower() for h in CARD_HINTS):
             return v
-    return videos[0] if videos else None
+    return (real or videos or [None])[0]
 
 
 def pickAudioFor(video: str, audios: list[str]) -> str | None:
     """Capture cards usually have an audio device with a similar name. Find it."""
+    if isVirtualCam(video):
+        # Virtual cams have no sound, so use whatever looks like the capture card's audio.
+        return next((a for a in audios if any(h in a.lower() for h in CARD_HINTS)), None)
     words = {w for w in re.findall(r"[a-z0-9]+", video.lower()) if w not in GENERIC_WORDS and len(w) > 1}
     best, bestScore = None, 0
     for a in audios:
