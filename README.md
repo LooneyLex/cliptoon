@@ -23,7 +23,7 @@ Press **F8** (anywhere, even with the game in front) to save the last 30 seconds
 You'll hear a ding, and the clip shows up in the list and in `Videos\Cliptoon`.
 
 In the window you can change the capture card, audio, clip length, hotkey (click it,
-then press the new key) and clip folder. Double-click a clip to play it.
+then press the new key) and clip folder. Double-click a clip to play it, or drag it straight into Discord (or a folder, browser, etc).
 Settings are remembered (`%APPDATA%\Cliptoon\settings.json`).
 
 ### Sending clips on Discord
