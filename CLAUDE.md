@@ -51,7 +51,7 @@ Release: bump `__version__` in `cliptoon/__init__.py`, commit, `git tag v<versio
 
 ## Status (end of Nov 2026)
 
-Done: replay buffer + hotkey, app window, Discord compression, installer (v0.1.1 released).
+Done: replay buffer + hotkey, app window, Discord compression, installer, Twitter compression, clip previews, auto-update (v1.12 released).
 Tested only with a fake test pattern, a laptop webcam and CI. **Never tested yet with a real
 capture card / Switch 2 / real Splatoon footage, or pasting into Discord.** That's the next step.
 
