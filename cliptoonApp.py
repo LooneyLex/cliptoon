@@ -41,14 +41,21 @@ def selftest(reportPath: str) -> int:
 
         work = Path(tempfile.mkdtemp(prefix="cliptoonSelftest"))
         cfg = dict(settings.DEFAULTS, size="1280x720", fps=30, seconds=5, out=str(work))
-        buf = recorder.startBuffer(ffmpeg, devices.TEST_SOURCE, "test", encoder, cfg, log=log)
+        from cliptoon import liveFeed
+        live = liveFeed.LiveFeed()
+        log(f"Game window sound: {'ok' if live.hasSound else 'MISSING (sounddevice/PortAudio)'}")
+        buf = recorder.startBuffer(ffmpeg, devices.TEST_SOURCE, "test", encoder, cfg, log=log, live=live)
         try:
             time.sleep(7)
+            log(f"Game window frames: {live.frameId}")
+            if not live.frameId or not live.hasSound:
+                raise RuntimeError("Game window feed isn't working")
             clip = buf.saveClip()
             speed = re.findall(r"speed=\s*([\d.]+)x", buf.lastLog(5))
             log(f"Encoding speed: {speed[-1] + 'x' if speed else 'unknown'} (needs ~1x to keep up)")
         finally:
             buf.stop()
+            live.close()
         info = compress.probe(ffmpeg, clip)
         log(f"Clip: {clip.name}, {info['duration']:.1f}s, {info['width']}x{info['height']}, audio={info['audio']}")
         if not 4 <= info["duration"] <= 8 or not info["audio"]:
