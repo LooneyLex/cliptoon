@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from . import __version__, clipLimit, compress, devices, previews, recorder, settings, updater
-from .autoClip import EVENTS, AutoClipper
+from .autoClip import AutoClipper
+from .autoClipSettings import AutoClipSettings
 from .splatoonEvents import SplatoonDetector
 from .ffmpegTools import findFfmpeg, pickEncoder
 from .gameWindow import GameWindow
@@ -34,7 +35,7 @@ class Bridge(QObject):
     saved = Signal(str)
     saveFailed = Signal(str)
     hotkeyPressed = Signal()
-    autoTriggered = Signal(str)     # event name
+    autoTriggered = Signal(str, int)  # what happened, clip seconds
     hotkeyCaptured = Signal(object)  # combo string, or None
     compressProgress = Signal(float)
     compressed = Signal(str, str)    # path, description
@@ -128,7 +129,7 @@ class MainWindow(QWidget):
         self.bridge.saved.connect(self.onSaved)
         self.bridge.saveFailed.connect(lambda err: self.setStatus("Couldn't save clip", "error", err))
         self.bridge.hotkeyPressed.connect(self.saveClip)
-        self.bridge.autoTriggered.connect(lambda event: self.saveClip(auto=event))
+        self.bridge.autoTriggered.connect(lambda what, secs: self.saveClip(auto=what, seconds=secs))
         self.bridge.hotkeyCaptured.connect(self.onHotkeyCaptured)
         self.bridge.compressProgress.connect(
             lambda f: self.setStatus(f"Compressing for {self.compressTarget}... {f:.0%}", "busy",
@@ -238,29 +239,22 @@ class MainWindow(QWidget):
         form.addRow("Clip hotkey:", self.hotkeyBtn)
         form.addRow("Clip folder:", folderRow)
 
-        # Auto-clip: on/off switch plus which Splatoon events should save a clip.
-        self.autoBox = QCheckBox("Save clips by itself when:")
+        # Auto-clip: on/off switch, plus a settings window for which events and how long.
+        self.autoBox = QCheckBox("Save clips by itself on splats, wipeouts and more")
         self.autoBox.setChecked(self.cfg["autoClip"])
         self.autoBox.toggled.connect(self.onAutoClipChanged)
-        self.eventBoxes = {}
-        eventRow = QHBoxLayout()
-        for event, label in EVENTS.items():
-            box = QCheckBox(label)
-            box.setChecked(event in self.cfg["autoEvents"])
-            box.toggled.connect(self.onAutoClipChanged)
-            self.eventBoxes[event] = box
-            eventRow.addWidget(box)
-        eventRow.addStretch(1)
-        autoCol = QVBoxLayout()
-        autoCol.addWidget(self.autoBox)
-        autoCol.addLayout(eventRow)
+        autoSettingsBtn = QPushButton("Settings")
+        autoSettingsBtn.setToolTip("Pick which events get clipped, how long each clip is, and splat streaks")
+        autoSettingsBtn.clicked.connect(self.openAutoClipSettings)
+        autoRow = QHBoxLayout()
+        autoRow.addWidget(self.autoBox, 1)
+        autoRow.addWidget(autoSettingsBtn)
         if not SplatoonDetector.ready():
             self.autoBox.setChecked(False)
-            note = "Coming soon: needs real Splatoon footage to learn the HUD"
-            for w in (self.autoBox, *self.eventBoxes.values()):
-                w.setEnabled(False)
-                w.setToolTip(note)
-        form.addRow("Auto-clip:", autoCol)
+            self.autoBox.setEnabled(False)
+            self.autoBox.setToolTip("Coming soon: needs real Splatoon footage to learn the HUD")
+        form.addRow("Auto-clip:", autoRow)
+
         self.limitBox = QSpinBox()
         self.limitBox.setRange(0, clipLimit.MAX_GB)
         self.limitBox.setSuffix(" GB")
@@ -453,8 +447,9 @@ class MainWindow(QWidget):
 
     # ---------- clips ----------
 
-    def saveClip(self, auto: str | None = None):
-        """auto = the event that triggered it (e.g. "splat"), or None if you pressed the key."""
+    def saveClip(self, auto: str | None = None, seconds: int | None = None):
+        """auto = what triggered it (e.g. "Triple splat"), or None if you pressed the key.
+        seconds = clip length for auto clips (None = the normal clip length)."""
         buf = self.buf
         if not buf or not self.saving.acquire(blocking=False):
             return  # not recording, or already saving (ignore double presses)
@@ -463,7 +458,7 @@ class MainWindow(QWidget):
 
         def work():
             try:
-                self.bridge.saved.emit(str(buf.saveClip()))
+                self.bridge.saved.emit(str(buf.saveClip(seconds)))
             except Exception as e:
                 self.bridge.saveFailed.emit(str(e))
             finally:
@@ -476,7 +471,7 @@ class MainWindow(QWidget):
         freed = self.applyLimit()
         self.refreshClips()
         reason = self.autoSaveReason
-        note = f'Auto-clip: "{EVENTS[reason]}"' if reason else ""
+        note = f"Auto-clip: {reason}" if reason else ""
         self.setStatus(f"{'Auto-saved' if reason else 'Saved'} {Path(path).name}", "ok",
                        " · ".join(x for x in (note, freed) if x))
         self.backToRecordingStatusSoon(2500)
@@ -629,16 +624,24 @@ class MainWindow(QWidget):
 
     def onAutoClipChanged(self):
         self.cfg["autoClip"] = self.autoBox.isChecked()
-        self.cfg["autoEvents"] = [e for e, box in self.eventBoxes.items() if box.isChecked()]
         settings.save(self.cfg)
         self.applyAutoClip()
         if self.buf and not self.saving.locked() and not self.compressing:
             self.recordingStatus()
 
+    def openAutoClipSettings(self):
+        dialog = AutoClipSettings(self, self.cfg["autoEvents"], self.cfg["autoSplatStreak"])
+        if dialog.exec():
+            self.cfg["autoEvents"], self.cfg["autoSplatStreak"] = dialog.values()
+            settings.save(self.cfg)
+            self.applyAutoClip()
+
     def applyAutoClip(self):
-        self.autoClipper.wanted = set(self.cfg["autoEvents"])
-        self.autoClipper.enabled = (self.cfg["autoClip"] and SplatoonDetector.ready()
-                                    and bool(self.cfg["autoEvents"]))
+        self.autoClipper.configure(self.cfg["autoEvents"], self.cfg["autoSplatStreak"])
+        self.autoClipper.enabled = self.cfg["autoClip"] and SplatoonDetector.ready() and self.autoClipper.wants()
+        if self.buf:  # keep enough recorded for the longest auto clip
+            self.buf.setRetainSeconds(AutoClipper.longestClip(self.cfg["autoEvents"])
+                                      if self.autoClipper.enabled else 0)
 
     # ---------- folder size limit ----------
 

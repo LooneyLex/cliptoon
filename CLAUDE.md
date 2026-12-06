@@ -25,10 +25,12 @@ quality than the Switch's built-in clips, straight to the PC.
   while open. Lex streams by sharing this window in Discord Go Live, since Discord can't open the card too
 - `cliptoon/replayBuffer.py` - FFmpeg writes 2s .ts chunks to a per-session temp folder; saving
   concatenates the newest chunks with `-c copy` (instant, no quality loss)
-- `cliptoon/autoClip.py` - auto-clip: FFmpeg's second output pipes small 960x540@5fps BGR frames;
-  `AutoClipper` turns detector events into saves (4s after the event, 15s cooldown). Lex picked
-  Splatoon events only (no audio trigger). `splatoonEvents.py` is the HUD detector, a stub
-  (`ready()` False, toggle greyed out) until reference images come from real footage
+- `cliptoon/autoClip.py` - auto-clip: FFmpeg's extra output pipes small 960x540@5fps BGR frames;
+  `AutoClipper` turns detector events into saves. Per-event on/off + clip length ("seconds before"),
+  plus a splat streak (only clip once X splats land within the splat clip length). Events close
+  together join one clip; it saves ~4s after the last one (max 15s wait). Lex picked Splatoon events
+  only (no audio trigger). `autoClipSettings.py` is the settings window. `splatoonEvents.py` is the
+  HUD detector, a stub (`ready()` False, toggle greyed out) until reference images come from real footage
 - `cliptoon/compress.py` - "Compress for Discord" (Free 20 MB / Nitro Basic 50 MB / Nitro 500 MB,
   limits checked Nov 2026), GPU re-encode, retries smaller if over, copies file to clipboard
 - `cliptoon/clipLimit.py` - folder size limit (default 25 GB, 0 = off): deletes oldest clips after each

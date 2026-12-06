@@ -43,6 +43,7 @@ class ReplayBuffer:
         self.segSeconds = segSeconds
         self.liveArgs = liveArgs or []  # extra FFmpeg outputs for the game window (see liveFeed)
         self.keep = -(-seconds // segSeconds)  # segments needed for a full clip (ceil)
+        self.retain = self.keep  # segments kept around (more if auto clips can be longer)
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
         self.stopEvent = threading.Event()
@@ -87,6 +88,10 @@ class ReplayBuffer:
         """Change clip length on the fly. Going longer fills up as recording continues."""
         self.seconds = seconds
         self.keep = -(-seconds // self.segSeconds)
+
+    def setRetainSeconds(self, seconds: int):
+        """Keep at least this much recorded, for auto clips longer than the normal length."""
+        self.retain = -(-seconds // self.segSeconds)
 
     def isRunning(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -157,13 +162,13 @@ class ReplayBuffer:
     def _cleanupLoop(self):
         while not self.stopEvent.wait(1):
             with self.lock:
-                for old in self._segments()[:-(self.keep + 2)]:
+                for old in self._segments()[:-(max(self.keep, self.retain) + 2)]:
                     old.unlink(missing_ok=True)
 
     # ---- clips ----
 
-    def saveClip(self) -> Path:
-        """Save the last `seconds` as an .mp4 and return its path."""
+    def saveClip(self, seconds: int | None = None) -> Path:
+        """Save the last `seconds` (default: the clip length setting) as an .mp4 and return its path."""
         # Wait for the segment being written right now to finish,
         # so the moment you pressed the key is in the clip.
         current = self._segments()
@@ -179,7 +184,8 @@ class ReplayBuffer:
             done = self._segments()[:-1]  # last one is still being written
             if not done:
                 raise RuntimeError("Nothing recorded yet.")
-            parts = done[-self.keep:]
+            count = -(-seconds // self.segSeconds) if seconds else self.keep  # ceil
+            parts = done[-count:]
             listFile = self.bufferDir / "concat.txt"
             listFile.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts))
             out = nextClipPath(self.clipDir)
