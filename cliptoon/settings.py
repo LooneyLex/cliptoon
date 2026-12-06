@@ -18,7 +18,7 @@ DEFAULTS = {
     "source": None,
     "audio": "auto",
     "out": str(Path.home() / "Videos" / "Cliptoon"),
-    "folderLimitGb": 50,  # delete oldest clips past this, 0 = off (see clipLimit.py)
+    "folderLimitGb": 25,  # delete oldest clips past this, 0 = off (see clipLimit.py)
     "discord": "free",    # which Discord upload limit to compress for (see compress.DISCORD_LIMITS)
 }
 

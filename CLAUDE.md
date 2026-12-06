@@ -24,7 +24,7 @@ quality than the Switch's built-in clips, straight to the PC.
   concatenates the newest chunks with `-c copy` (instant, no quality loss)
 - `cliptoon/compress.py` - "Compress for Discord" (Free 20 MB / Nitro Basic 50 MB / Nitro 500 MB,
   limits checked Nov 2026), GPU re-encode, retries smaller if over, copies file to clipboard
-- `cliptoon/clipLimit.py` - folder size limit (default 50 GB, 0 = off): deletes oldest clips after each
+- `cliptoon/clipLimit.py` - folder size limit (default 25 GB, 0 = off): deletes oldest clips after each
   save/compress. Only touches files named like `Cliptoon 2026-11-29 001[ discord|twitter].mp4` in the
   folder itself, never the newest clip or the one being compressed; asks before deleting when a
   startup/setting/folder change puts it over

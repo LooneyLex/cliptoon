@@ -22,7 +22,7 @@ HELP = """Commands:
   Enter          save a clip
   key            change the clip hotkey (then press the new key)
   length 60      change clip length in seconds
-  limit 50       clip folder limit in GB, oldest clips get deleted past it (0 = off)
+  limit 25       clip folder limit in GB, oldest clips get deleted past it (0 = off)
   settings       show current settings
   quit           stop"""
 
@@ -142,7 +142,7 @@ def main(argv=None):
         try:
             gb = int(text)
         except ValueError:
-            print("Usage: limit 50   (GB, 0 = off)")
+            print("Usage: limit 25   (GB, 0 = off)")
             return
         gb = max(0, min(clipLimit.MAX_GB, gb))
         doomed = clipLimit.toDelete(Path(cfg["out"]), gb)
