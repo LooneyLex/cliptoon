@@ -76,6 +76,17 @@ def selftest(reportPath: str) -> int:
         log(f"Preview: {len(frames)} frames")
         if not frames:
             raise RuntimeError("Couldn't make a hover preview")
+        from cliptoon import clipLimit
+        limitDir = work / "limit"
+        limitDir.mkdir()
+        for name in ("Cliptoon 2026-01-01 001.mp4", "Cliptoon 2026-01-01 001 discord.mp4",
+                     "Cliptoon 2026-01-02 001.mp4", "not ours.mp4"):
+            (limitDir / name).write_bytes(b"0" * 1_000_000)
+        gone = clipLimit.enforce(limitDir, 1.5e6 / clipLimit.GB)[0]
+        left = sorted(p.name for p in limitDir.iterdir())
+        log(f"Folder limit: deleted {gone}, kept {left}")
+        if left != ["Cliptoon 2026-01-02 001.mp4", "not ours.mp4"]:
+            raise RuntimeError("Folder limit deleted the wrong files")
         log("SELFTEST OK")
         code = 0
     except Exception:

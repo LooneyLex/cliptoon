@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import devices, settings
+from . import clipLimit, devices, settings
 from .ffmpegTools import autoBitrate
 from .hotkeys import validHotkey
 from .replayBuffer import ReplayBuffer
@@ -47,6 +47,11 @@ def cleanSettings(cfg: dict) -> list[str]:
         warnings.append(f'Size "{cfg["size"]}" should look like 1920x1080, using auto.')
         cfg["size"] = "auto"
     cfg["seconds"] = max(settings.MIN_SECONDS, min(settings.MAX_SECONDS, int(cfg["seconds"])))
+    try:
+        cfg["folderLimitGb"] = max(0, min(clipLimit.MAX_GB, int(cfg["folderLimitGb"])))
+    except (TypeError, ValueError):
+        warnings.append(f'Folder limit "{cfg["folderLimitGb"]}" isn\'t a number, turning it off.')
+        cfg["folderLimitGb"] = 0  # off is the safe side: never delete clips on a typo
     try:
         ok = validHotkey(cfg["hotkey"])
     except Exception:
