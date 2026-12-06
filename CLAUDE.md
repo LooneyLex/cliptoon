@@ -20,6 +20,9 @@ quality than the Switch's built-in clips, straight to the PC.
 - `cliptoon/cli.py` - terminal mode (`--cli`)
 - `cliptoon/recorder.py` - shared startup: settings cleanup, audio pick, resolution ladder
   (4K60 -> ... -> 720p30 -> device default; 4K/1440p skipped on CPU encoding)
+- `cliptoon/liveFeed.py` + `gameWindow.py` - "Game window": the recording FFmpeg also sends 720p BGRA
+  frames + PCM sound over two localhost sockets; the window draws them and plays sound (sounddevice)
+  while open. Lex streams by sharing this window in Discord Go Live, since Discord can't open the card too
 - `cliptoon/replayBuffer.py` - FFmpeg writes 2s .ts chunks to a per-session temp folder; saving
   concatenates the newest chunks with `-c copy` (instant, no quality loss)
 - `cliptoon/autoClip.py` - auto-clip: FFmpeg's second output pipes small 960x540@5fps BGR frames;
@@ -28,9 +31,14 @@ quality than the Switch's built-in clips, straight to the PC.
   (`ready()` False, toggle greyed out) until reference images come from real footage
 - `cliptoon/compress.py` - "Compress for Discord" (Free 20 MB / Nitro Basic 50 MB / Nitro 500 MB,
   limits checked Nov 2026), GPU re-encode, retries smaller if over, copies file to clipboard
+- `cliptoon/clipLimit.py` - folder size limit (default 25 GB, 0 = off): deletes oldest clips after each
+  save/compress. Only touches files named like `Cliptoon 2026-11-29 001[ discord|twitter].mp4` in the
+  folder itself, never the newest clip or the one being compressed; asks before deleting when a
+  startup/setting/folder change puts it over
 - `cliptoon/previews.py` - recent clips thumbnails + hover previews: FFmpeg makes a 320px JPEG and a
   256px/15fps .mjpeg (back-to-back JPEGs, no video player needed) per clip on one low-priority
-  background thread, cached in `%APPDATA%\Cliptoon\previews`; the list flips frames on hover
+  background thread, cached in `%APPDATA%\Cliptoon\previews`; the list flips frames on hover. Clips drag out
+  as files (copy only) into Discord/Explorer (`ClipList` in gui.py)
 - `cliptoon/devices.py`, `ffmpegTools.py` (encoder pick NVENC > QSV > AMF > x264, hidden FFmpeg
   windows), `hotkeys.py` (pynput, click-to-rebind), `settings.py` (`%APPDATA%\Cliptoon\settings.json`)
 - `cliptoon/updater.py` - on launch checks the latest GitHub release; clicking the blue banner downloads
@@ -55,7 +63,7 @@ Release: bump `__version__` in `cliptoon/__init__.py`, commit, `git tag v<versio
 
 ## Status (end of Nov 2026)
 
-Done: replay buffer + hotkey, app window, Discord compression, installer (v0.1.1 released).
+Done: replay buffer + hotkey, app window, Discord compression, installer, Twitter compression, clip previews, auto-update (v1.12 released), clip folder size limit.
 Tested only with a fake test pattern, a laptop webcam and CI. **Never tested yet with a real
 capture card / Switch 2 / real Splatoon footage, or pasting into Discord.** That's the next step.
 

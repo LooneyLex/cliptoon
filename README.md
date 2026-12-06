@@ -23,8 +23,15 @@ Press **F8** (anywhere, even with the game in front) to save the last 30 seconds
 You'll hear a ding, and the clip shows up in the list and in `Videos\Cliptoon`.
 
 In the window you can change the capture card, audio, clip length, hotkey (click it,
-then press the new key) and clip folder. Double-click a clip to play it.
+then press the new key) and clip folder. Double-click a clip to play it, or drag it straight into Discord (or a folder, browser, etc).
 Settings are remembered (`%APPDATA%\Cliptoon\settings.json`).
+
+### Folder limit
+
+Clips add up fast at 4K. **Folder limit** (25 GB by default) deletes the oldest clips when your
+clips go over it. Only Cliptoon's own `Cliptoon YYYY-MM-DD 001.mp4` clips and their Discord/Twitter
+copies count and get deleted; anything else in the folder is left alone, and the newest clip always stays.
+If you're already over when you set it, it asks first. Set it to 0 (shows "Off") to turn it off.
 
 ### Sending clips on Discord
 
@@ -48,9 +55,9 @@ py -m cliptoon --cli --list-devices
 py -m cliptoon --cli --source "Your Webcam" --seconds 60 --hotkey "<ctrl>+<f9>"
 ```
 
-While it's running type `key` (rebind hotkey), `length 60`, `settings` or `quit`.
+While it's running type `key` (rebind hotkey), `length 60`, `limit 25` (folder limit in GB), `settings` or `quit`.
 Other options: `--size 1920x1080` (lock a resolution), `--bitrate 40`, `--audio "Device name"`,
-`--out folder`, `--reset`.
+`--out folder`, `--folder-limit 25`, `--reset`.
 
 ## How it works
 Not gonna hold you, this is mostly vibecoded. If you don't like that, don't use it!

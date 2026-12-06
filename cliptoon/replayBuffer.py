@@ -30,7 +30,7 @@ def nextClipPath(clipDir: Path, day: datetime | None = None) -> Path:
 class ReplayBuffer:
     def __init__(self, ffmpeg: str, inArgs: list[str], hasAudio: bool, encoder: str,
                  bitrateMbps: int, fps: int, seconds: int, bufferDir: Path, clipDir: Path,
-                 segSeconds: int = 2):
+                 segSeconds: int = 2, liveArgs: list[str] | None = None):
         self.ffmpeg = ffmpeg
         self.inArgs = inArgs
         self.hasAudio = hasAudio
@@ -41,6 +41,7 @@ class ReplayBuffer:
         self.bufferDir = Path(bufferDir)
         self.clipDir = Path(clipDir)
         self.segSeconds = segSeconds
+        self.liveArgs = liveArgs or []  # extra FFmpeg outputs for the game window (see liveFeed)
         self.keep = -(-seconds // segSeconds)  # segments needed for a full clip (ceil)
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
@@ -60,6 +61,7 @@ class ReplayBuffer:
         audioArgs = ["-c:a", "aac", "-b:a", "192k"] if self.hasAudio else ["-an"]
         cmd = [
             self.ffmpeg, "-hide_banner", "-y", *self.inArgs,
+            *self.liveArgs,
             *encoderArgs(self.encoder, self.bitrateMbps * 1000),
             # A keyframe at every segment boundary so segments can be cut cleanly.
             "-g", str(self.fps * self.segSeconds),

@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import devices, settings
+from . import clipLimit, devices, settings
 from .autoClip import EVENTS
 from .ffmpegTools import autoBitrate
 from .hotkeys import validHotkey
@@ -49,6 +49,11 @@ def cleanSettings(cfg: dict) -> list[str]:
         cfg["size"] = "auto"
     cfg["seconds"] = max(settings.MIN_SECONDS, min(settings.MAX_SECONDS, int(cfg["seconds"])))
     try:
+        cfg["folderLimitGb"] = max(0, min(clipLimit.MAX_GB, int(cfg["folderLimitGb"])))
+    except (TypeError, ValueError):
+        warnings.append(f'Folder limit "{cfg["folderLimitGb"]}" isn\'t a number, turning it off.')
+        cfg["folderLimitGb"] = 0  # off is the safe side: never delete clips on a typo
+    try:
         ok = validHotkey(cfg["hotkey"])
     except Exception:
         ok = True  # pynput not usable here; don't block on it
@@ -88,14 +93,17 @@ def modesToTry(cfg: dict, source: str, encoder: str) -> list:
 
 
 def startBuffer(ffmpeg: str, source: str, audio: str | None, encoder: str, cfg: dict,
-                log=print) -> ReplayBuffer:
+                log=print, live=None) -> ReplayBuffer:
     """Start recording at the best mode the device accepts. Raises if none work.
     The returned buffer has .modeText like "1920x1080@60 @ 35 Mbps"."""
     lastLog = ""
     for size, fps in modesToTry(cfg, source, encoder):
         inArgs = devices.inputArgs(source, None if audio == "test" else audio, size, fps)
+        # Sound is in the last FFmpeg input (the test source has separate picture + sound inputs).
+        liveArgs = live.ffmpegArgs(inArgs.count("-i") - 1 if audio else None) if live else None
         buf = ReplayBuffer(ffmpeg, inArgs, audio is not None, encoder, bitrateFor(cfg, size, fps),
-                           fps or cfg["fps"], cfg["seconds"], newBufferDir(), Path(cfg["out"]))
+                           fps or cfg["fps"], cfg["seconds"], newBufferDir(), Path(cfg["out"]),
+                           liveArgs=liveArgs)
         buf.start()
         if buf.waitUntilRecording():
             mode = f"{size}@{fps}" if size else "device default"

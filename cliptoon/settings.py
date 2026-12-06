@@ -20,6 +20,7 @@ DEFAULTS = {
     "out": str(Path.home() / "Videos" / "Cliptoon"),
     "autoClip": False,    # save clips by itself when Splatoon events happen
     "autoEvents": ["splat", "special", "win"],  # which events (see autoClip.EVENTS)
+    "folderLimitGb": 25,  # delete oldest clips past this, 0 = off (see clipLimit.py)
     "discord": "free",    # which Discord upload limit to compress for (see compress.DISCORD_LIMITS)
 }
 

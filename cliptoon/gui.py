@@ -5,15 +5,17 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPointF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
-                               QSpinBox, QVBoxLayout, QWidget)
+                               QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+                               QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
-from . import __version__, compress, devices, previews, recorder, settings, updater
+from . import __version__, clipLimit, compress, devices, previews, recorder, settings, updater
 from .autoClip import EVENTS, AutoClipper
 from .splatoonEvents import SplatoonDetector
 from .ffmpegTools import findFfmpeg, pickEncoder
+from .gameWindow import GameWindow
+from .liveFeed import LiveFeed
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 
 TEST_LABEL = "Test pattern (no capture card)"
@@ -72,6 +74,32 @@ def runInBackground(fn):
     threading.Thread(target=fn, daemon=True).start()
 
 
+class ClipList(QListWidget):
+    """Recent clips. Drag a clip out to drop the .mp4 into Discord, Explorer, a browser, etc."""
+    dragStarting = Signal(object)   # the item being dragged
+
+    def __init__(self):
+        super().__init__()
+        self.setDragEnabled(True)
+        self.setDragDropMode(QListWidget.DragOnly)
+        self.setDefaultDropAction(Qt.CopyAction)
+
+    def startDrag(self, supportedActions):
+        item = self.currentItem()
+        if not item:
+            return
+        self.dragStarting.emit(item)
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(item.data(Qt.UserRole))])  # a real file drop on Windows
+        drag = QDrag(self)
+        drag.setMimeData(data)
+        icon = item.data(Qt.UserRole + 1) or item.icon()
+        if not icon.isNull():
+            drag.setPixmap(icon.pixmap(self.iconSize()))
+        # Copy only, so dropping into Explorer never moves the clip out of the folder.
+        drag.exec(Qt.CopyAction)
+
+
 class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
@@ -89,6 +117,7 @@ class MainWindow(QWidget):
         self.saving = threading.Lock()
         self.compressing = False
         self.compressTarget = "Discord"
+        self.compressSrc = None    # clip being compressed, so the folder limit leaves it alone
         self.hotkey = None
         self.autoSaveReason = None
 
@@ -125,10 +154,18 @@ class MainWindow(QWidget):
         self.bridge.updateFailed.connect(self.onUpdateFailed)
         self.pendingUpdate = None
         self.autoClipper = AutoClipper(SplatoonDetector(), self.bridge.autoTriggered.emit)
+        # Waits for the folder limit box to settle (typing 100 passes through 1 and 10).
+        self.limitTimer = QTimer(self, singleShot=True, interval=1500, timeout=self.onLimitSettled)
+
+        # Live copy of the game for the game window (what you share on Discord).
+        self.liveFeed = LiveFeed()
+        self.gameWindow = None
 
         self.buildUi()
         self.refreshDevices()
         self.refreshClips()
+        # Already over the limit (e.g. first run with it)? Ask before deleting anything.
+        QTimer.singleShot(0, lambda: self.askAboutLimit(offerRaise=True))
         self.startHotkey()
         self.setStatus("Stopped", "idle")
 
@@ -224,6 +261,17 @@ class MainWindow(QWidget):
                 w.setEnabled(False)
                 w.setToolTip(note)
         form.addRow("Auto-clip:", autoCol)
+        self.limitBox = QSpinBox()
+        self.limitBox.setRange(0, clipLimit.MAX_GB)
+        self.limitBox.setSuffix(" GB")
+        self.limitBox.setSpecialValueText("Off")  # shown at 0
+        self.limitBox.setKeyboardTracking(False)
+        self.limitBox.setValue(self.cfg["folderLimitGb"])
+        self.limitBox.setToolTip("When your clips add up to more than this, the oldest ones get deleted.\n"
+                                 "Only Cliptoon's own clips (and their Discord/Twitter copies) are touched.\n"
+                                 "Set to 0 to turn it off.")
+        self.limitBox.valueChanged.connect(lambda: self.limitTimer.start())
+        form.addRow("Folder limit:", self.limitBox)
 
         self.discordBox = QComboBox()
         for tier in compress.DISCORD_LIMITS:
@@ -240,8 +288,14 @@ class MainWindow(QWidget):
         buttons = QHBoxLayout()
         buttons.addWidget(self.startBtn)
         buttons.addWidget(self.saveBtn)
+        self.gameBtn = QPushButton("Game window")
+        self.gameBtn.setToolTip("Show the live game with sound. To stream on Discord, Go Live and share "
+                                "this window instead of picking the capture card as your camera.")
+        self.gameBtn.clicked.connect(self.openGameWindow)
+        buttons.addWidget(self.gameBtn)
 
-        self.clipList = QListWidget()
+        self.clipList = ClipList()
+        self.clipList.dragStarting.connect(self.onClipDrag)
         self.clipList.setIconSize(THUMB_SIZE)
         self.clipList.setSpacing(2)
         self.clipList.setMouseTracking(True)
@@ -259,7 +313,7 @@ class MainWindow(QWidget):
         layout.addSpacing(8)
         layout.addLayout(buttons)
         layout.addSpacing(8)
-        layout.addWidget(QLabel("Recent clips (hover to preview, double-click to play):"))
+        layout.addWidget(QLabel("Recent clips (hover to preview, double-click to play, drag into Discord):"))
         layout.addWidget(self.clipList, 1)
         self.compressBtn = QPushButton("Compress for Discord")
         self.compressBtn.setToolTip("Make a copy of the selected clip that fits your Discord upload "
@@ -357,7 +411,7 @@ class MainWindow(QWidget):
                     self.encoder = pickEncoder(self.ffmpeg) if self.cfg["encoder"] == "auto" else self.cfg["encoder"]
                 audio = recorder.resolveAudio(source, self.cfg["audio"], self.audios)
                 buf = recorder.startBuffer(self.ffmpeg, source, audio, self.encoder, self.cfg,
-                                           log=self.bridge.progress.emit)
+                                           log=self.bridge.progress.emit, live=self.liveFeed)
                 buf.audioName = "test tone" if audio == "test" else audio
                 self.bridge.started.emit(buf)
             except Exception as e:
@@ -377,7 +431,8 @@ class MainWindow(QWidget):
         self.starting = False
         self.updateControls()
         self.setStatus("Couldn't start recording", "error",
-                       "Is the capture card in use by another app (OBS, Discord, the camera app)?")
+                       "Is the capture card in use by another app? To stream on Discord, use "
+                       "Game window + Go Live instead of picking the card as your camera.")
         self.detail.setToolTip(err)
 
     def stopRecording(self):
@@ -418,10 +473,12 @@ class MainWindow(QWidget):
 
     def onSaved(self, path: str):
         ding()
+        freed = self.applyLimit()
         self.refreshClips()
         reason = self.autoSaveReason
+        note = f'Auto-clip: "{EVENTS[reason]}"' if reason else ""
         self.setStatus(f"{'Auto-saved' if reason else 'Saved'} {Path(path).name}", "ok",
-                       f'Auto-clip: "{EVENTS[reason]}"' if reason else "")
+                       " · ".join(x for x in (note, freed) if x))
         self.backToRecordingStatusSoon(2500)
 
     def refreshClips(self, select: str | None = None):
@@ -526,6 +583,20 @@ class MainWindow(QWidget):
             self.playing = None
             item.setIcon(item.data(Qt.UserRole + 1) or self.placeholder)
 
+    def onClipDrag(self, item):
+        self.stopPreview()
+        self.hoverItem = None
+        clip = Path(item.data(Qt.UserRole))
+        name, limitMb = compress.DISCORD_LIMITS.get(self.cfg["discord"], compress.DISCORD_LIMITS["free"])
+        try:
+            tooBig = clip.stat().st_size > limitMb * 1e6
+        except OSError:
+            tooBig = False
+        if tooBig:
+            self.setStatus(f"Heads up: {clip.name} is over the {name} {limitMb} MB limit",
+                           "error", "Hit Compress for Discord first, then drag the discord copy")
+            self.backToRecordingStatusSoon(6000)
+
     def updateFolderLabel(self):
         self.folderLabel.setText(self.cfg["out"])
         self.folderLabel.setToolTip(self.cfg["out"])
@@ -541,6 +612,7 @@ class MainWindow(QWidget):
             self.buf.clipDir.mkdir(parents=True, exist_ok=True)
         self.updateFolderLabel()
         self.refreshClips()
+        self.askAboutLimit(offerRaise=True)  # the new folder might already be over the limit
 
     def openFolder(self):
         folder = Path(self.cfg["out"])
@@ -568,6 +640,63 @@ class MainWindow(QWidget):
         self.autoClipper.enabled = (self.cfg["autoClip"] and SplatoonDetector.ready()
                                     and bool(self.cfg["autoEvents"]))
 
+    # ---------- folder size limit ----------
+
+    def applyLimit(self, keep=()) -> str:
+        """Delete the oldest clips if the folder is over the limit. Returns a note for the status line."""
+        keep = [*keep, *([self.compressSrc] if self.compressSrc else [])]
+        count, freed = clipLimit.enforce(Path(self.cfg["out"]), self.cfg["folderLimitGb"], keep)
+        return clipLimit.describe(count, freed) if count else ""
+
+    def onLimitSettled(self):
+        new = self.limitBox.value()
+        if new == self.cfg["folderLimitGb"]:
+            return
+        old = self.cfg["folderLimitGb"]
+        self.cfg["folderLimitGb"] = new
+        if not self.askAboutLimit():
+            self.cfg["folderLimitGb"] = old
+            self.limitBox.blockSignals(True)
+            self.limitBox.setValue(old)
+            self.limitBox.blockSignals(False)
+        settings.save(self.cfg)
+
+    def askAboutLimit(self, offerRaise: bool = False) -> bool:
+        """If the limit would delete clips, ask first. Returns False if the user said no."""
+        folder, limit = Path(self.cfg["out"]), self.cfg["folderLimitGb"]
+        doomed = clipLimit.toDelete(folder, limit, [self.compressSrc] if self.compressSrc else [])
+        if not doomed:
+            return True
+        total = clipLimit.folderSize(folder) / clipLimit.GB
+        gone = sum(size for _, size in doomed) / clipLimit.GB
+        box = QMessageBox(self)
+        box.setWindowTitle("Clip folder limit")
+        box.setIcon(QMessageBox.Warning)
+        box.setText(f"Your clips take up {total:.1f} GB, over the {limit} GB folder limit.\n\n"
+                    f"Delete the {len(doomed)} oldest clip{'s' if len(doomed) != 1 else ''} "
+                    f"({gone:.1f} GB) to get under it? This can't be undone.")
+        deleteBtn = box.addButton("Delete old clips", QMessageBox.DestructiveRole)
+        if offerRaise:
+            raised = int(total) + 1
+            keepBtn = box.addButton(f"Raise limit to {raised} GB", QMessageBox.RejectRole)
+        else:
+            keepBtn = box.addButton("Cancel", QMessageBox.RejectRole)
+        box.setDefaultButton(keepBtn)
+        box.exec()
+        if box.clickedButton() != deleteBtn:
+            if offerRaise:  # otherwise the next save would delete them without asking
+                self.cfg["folderLimitGb"] = raised
+                self.limitBox.blockSignals(True)
+                self.limitBox.setValue(raised)
+                self.limitBox.blockSignals(False)
+                settings.save(self.cfg)
+            return False
+        freed = self.applyLimit()
+        self.refreshClips()
+        if freed:
+            self.detail.setText(freed)
+        return True
+
     # ---------- discord ----------
 
     def onDiscordChanged(self):
@@ -581,6 +710,7 @@ class MainWindow(QWidget):
         src, tier = Path(item.data(Qt.UserRole)), self.cfg["discord"]
         self.compressing = True
         self.compressTarget = target
+        self.compressSrc = src
         self.compressBtn.setEnabled(False)
         self.twitterBtn.setEnabled(False)
         self.setStatus(f"Compressing for {target}...", "busy", self.detail.text())
@@ -603,7 +733,8 @@ class MainWindow(QWidget):
 
     def onCompressed(self, path: str, desc: str):
         self.compressing = False
-        self.compressTarget = "Discord"
+        self.compressSrc = None
+        freed = self.applyLimit(keep=[path])
         self.refreshClips(select=path)
         # Put the file on the clipboard so Ctrl+V in Discord (or Twitter) attaches it.
         data = QMimeData()
@@ -611,11 +742,14 @@ class MainWindow(QWidget):
         QApplication.clipboard().setMimeData(data)
         ding()
         how = "paste it with Ctrl+V" if self.compressTarget == "Discord" else "paste or drag it into your post"
-        self.setStatus(f"Ready for {self.compressTarget} - {how}", "ok", f"{Path(path).name}: {desc}")
+        self.setStatus(f"Ready for {self.compressTarget} - {how}", "ok",
+                       f"{Path(path).name}: {desc}" + (f"\n{freed}" if freed else ""))
+        self.compressTarget = "Discord"
         self.backToRecordingStatusSoon(6000)
 
     def onCompressFailed(self, err: str):
         self.compressing = False
+        self.compressSrc = None
         self.compressTarget = "Discord"
         self.refreshClips(select=str(self.clipList.currentItem().data(Qt.UserRole))
                           if self.clipList.currentItem() else None)
@@ -703,12 +837,22 @@ class MainWindow(QWidget):
 
     # ---------- closing ----------
 
+    def openGameWindow(self):
+        if not self.gameWindow:
+            self.gameWindow = GameWindow(self.liveFeed)
+        self.gameWindow.showNormal()
+        self.gameWindow.raise_()
+        self.gameWindow.activateWindow()
+
     def closeEvent(self, event):
+        if self.gameWindow:
+            self.gameWindow.close()
         self.previewMaker.stop()
         if self.hotkey:
             self.hotkey.stop()
         if self.buf:
             self.buf.stop()
+        self.liveFeed.close()
         event.accept()
 
 
