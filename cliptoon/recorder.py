@@ -83,14 +83,17 @@ def modesToTry(cfg: dict, source: str, encoder: str) -> list:
 
 
 def startBuffer(ffmpeg: str, source: str, audio: str | None, encoder: str, cfg: dict,
-                log=print) -> ReplayBuffer:
+                log=print, live=None) -> ReplayBuffer:
     """Start recording at the best mode the device accepts. Raises if none work.
     The returned buffer has .modeText like "1920x1080@60 @ 35 Mbps"."""
     lastLog = ""
     for size, fps in modesToTry(cfg, source, encoder):
         inArgs = devices.inputArgs(source, None if audio == "test" else audio, size, fps)
+        # Sound is in the last FFmpeg input (the test source has separate picture + sound inputs).
+        liveArgs = live.ffmpegArgs(inArgs.count("-i") - 1 if audio else None) if live else None
         buf = ReplayBuffer(ffmpeg, inArgs, audio is not None, encoder, bitrateFor(cfg, size, fps),
-                           fps or cfg["fps"], cfg["seconds"], newBufferDir(), Path(cfg["out"]))
+                           fps or cfg["fps"], cfg["seconds"], newBufferDir(), Path(cfg["out"]),
+                           liveArgs=liveArgs)
         buf.start()
         if buf.waitUntilRecording():
             mode = f"{size}@{fps}" if size else "device default"
