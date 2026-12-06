@@ -12,7 +12,9 @@ Flags change them and get saved too.
 import argparse
 import threading
 
-from . import devices, recorder, settings
+from pathlib import Path
+
+from . import clipLimit, devices, recorder, settings
 from .ffmpegTools import findFfmpeg, pickEncoder
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 
@@ -20,6 +22,7 @@ HELP = """Commands:
   Enter          save a clip
   key            change the clip hotkey (then press the new key)
   length 60      change clip length in seconds
+  limit 50       clip folder limit in GB, oldest clips get deleted past it (0 = off)
   settings       show current settings
   quit           stop"""
 
@@ -36,6 +39,8 @@ def parseArgs(argv=None):
     p.add_argument("--encoder", help="auto, h264_nvenc, h264_qsv, h264_amf, libx264")
     p.add_argument("--hotkey", help='global hotkey, e.g. "<f8>" or "<ctrl>+<shift>+c"')
     p.add_argument("--out", help="clip folder")
+    p.add_argument("--folder-limit", dest="folderLimitGb", type=int, metavar="GB",
+                   help="delete the oldest clips when the folder goes over this (0 = off)")
     p.add_argument("--reset", action="store_true", help="forget saved settings")
     return p.parse_args(argv)
 
@@ -89,6 +94,9 @@ def main(argv=None):
         try:
             print("Saving clip...")
             print(f"Saved: {buf.saveClip()}")
+            count, freed = clipLimit.enforce(Path(cfg["out"]), cfg["folderLimitGb"])
+            if count:
+                print(clipLimit.describe(count, freed))
         except Exception as e:
             print(f"Error: {e}")
         finally:
@@ -130,6 +138,42 @@ def main(argv=None):
         buf.setSeconds(secs)
         print(f"Clips are now {secs}s long.")
 
+    def changeLimit(text: str):
+        try:
+            gb = int(text)
+        except ValueError:
+            print("Usage: limit 50   (GB, 0 = off)")
+            return
+        gb = max(0, min(clipLimit.MAX_GB, gb))
+        doomed = clipLimit.toDelete(Path(cfg["out"]), gb)
+        if doomed:
+            gone = sum(size for _, size in doomed) / clipLimit.GB
+            answer = input(f"That deletes the {len(doomed)} oldest clips ({gone:.1f} GB) now. Type yes to go ahead: ")
+            if answer.strip().lower() != "yes":
+                print("Kept the old limit.")
+                return
+        cfg["folderLimitGb"] = gb
+        settings.save(cfg)
+        count, freed = clipLimit.enforce(Path(cfg["out"]), gb)
+        print(f"Folder limit is now {gb} GB." if gb else "Folder limit is off.")
+        if count:
+            print(clipLimit.describe(count, freed))
+
+    # Already over the limit (e.g. first run with it)? Ask before the next save deletes anything.
+    doomed = clipLimit.toDelete(Path(cfg["out"]), cfg["folderLimitGb"])
+    if doomed:
+        total = clipLimit.folderSize(Path(cfg["out"])) / clipLimit.GB
+        gone = sum(size for _, size in doomed) / clipLimit.GB
+        print(f"Your clips take up {total:.1f} GB, over the {cfg['folderLimitGb']} GB folder limit.")
+        answer = input(f"Type yes to delete the {len(doomed)} oldest ({gone:.1f} GB), "
+                       f"or Enter to raise the limit to {int(total) + 1} GB: ")
+        if answer.strip().lower() == "yes":
+            print(clipLimit.describe(*clipLimit.enforce(Path(cfg["out"]), cfg["folderLimitGb"])))
+        else:
+            cfg["folderLimitGb"] = int(total) + 1
+            settings.save(cfg)
+            print(f"Folder limit is now {cfg['folderLimitGb']} GB.")
+
     keyText = f"{prettyHotkey(cfg['hotkey'])} or Enter" if hotkey else "Enter"
     print(f"\nRecording. Press {keyText} to save the last {cfg['seconds']}s.")
     print(f"Clips go to: {cfg['out']}")
@@ -145,9 +189,13 @@ def main(argv=None):
                 changeKey()
             elif cmd in ("length", "len", "seconds"):
                 changeLength(rest.strip())
+            elif cmd == "limit":
+                changeLimit(rest.strip())
             elif cmd == "settings":
                 print(f"  hotkey: {prettyHotkey(cfg['hotkey'])}\n  length: {cfg['seconds']}s\n"
                       f"  bitrate: {buf.bitrateMbps} Mbps ({cfg['bitrate']})\n  folder: {cfg['out']}\n"
+                      f"  folder limit: {cfg['folderLimitGb'] or 'off'}{' GB' if cfg['folderLimitGb'] else ''}"
+                      f" (using {clipLimit.folderSize(Path(cfg['out'])) / clipLimit.GB:.1f} GB)\n"
                       f"  saved in: {settings.settingsPath()}")
             elif cmd in ("quit", "exit", "q"):
                 break

@@ -7,10 +7,10 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPointF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QListWidget, QListWidgetItem, QPushButton,
+                               QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from . import __version__, compress, devices, previews, recorder, settings, updater
+from . import __version__, clipLimit, compress, devices, previews, recorder, settings, updater
 from .ffmpegTools import findFfmpeg, pickEncoder
 from .hotkeys import Hotkey, captureHotkey, prettyHotkey, validHotkey
 
@@ -86,6 +86,7 @@ class MainWindow(QWidget):
         self.saving = threading.Lock()
         self.compressing = False
         self.compressTarget = "Discord"
+        self.compressSrc = None    # clip being compressed, so the folder limit leaves it alone
         self.hotkey = None
 
         self.bridge = Bridge()
@@ -119,10 +120,14 @@ class MainWindow(QWidget):
         self.bridge.updateReady.connect(self.onUpdateReady)
         self.bridge.updateFailed.connect(self.onUpdateFailed)
         self.pendingUpdate = None
+        # Waits for the folder limit box to settle (typing 100 passes through 1 and 10).
+        self.limitTimer = QTimer(self, singleShot=True, interval=1500, timeout=self.onLimitSettled)
 
         self.buildUi()
         self.refreshDevices()
         self.refreshClips()
+        # Already over the limit (e.g. first run with it)? Ask before deleting anything.
+        QTimer.singleShot(0, lambda: self.askAboutLimit(offerRaise=True))
         self.startHotkey()
         self.setStatus("Stopped", "idle")
 
@@ -194,6 +199,18 @@ class MainWindow(QWidget):
         form.addRow("Clip length:", self.lengthBox)
         form.addRow("Clip hotkey:", self.hotkeyBtn)
         form.addRow("Clip folder:", folderRow)
+
+        self.limitBox = QSpinBox()
+        self.limitBox.setRange(0, clipLimit.MAX_GB)
+        self.limitBox.setSuffix(" GB")
+        self.limitBox.setSpecialValueText("Off")  # shown at 0
+        self.limitBox.setKeyboardTracking(False)
+        self.limitBox.setValue(self.cfg["folderLimitGb"])
+        self.limitBox.setToolTip("When your clips add up to more than this, the oldest ones get deleted.\n"
+                                 "Only Cliptoon's own clips (and their Discord/Twitter copies) are touched.\n"
+                                 "Set to 0 to turn it off.")
+        self.limitBox.valueChanged.connect(lambda: self.limitTimer.start())
+        form.addRow("Folder limit:", self.limitBox)
 
         self.discordBox = QComboBox()
         for tier in compress.DISCORD_LIMITS:
@@ -383,8 +400,9 @@ class MainWindow(QWidget):
 
     def onSaved(self, path: str):
         ding()
+        freed = self.applyLimit()
         self.refreshClips()
-        self.setStatus(f"Saved {Path(path).name}", "ok", "")
+        self.setStatus(f"Saved {Path(path).name}", "ok", freed)
         self.backToRecordingStatusSoon(2500)
 
     def refreshClips(self, select: str | None = None):
@@ -504,6 +522,7 @@ class MainWindow(QWidget):
             self.buf.clipDir.mkdir(parents=True, exist_ok=True)
         self.updateFolderLabel()
         self.refreshClips()
+        self.askAboutLimit(offerRaise=True)  # the new folder might already be over the limit
 
     def openFolder(self):
         folder = Path(self.cfg["out"])
@@ -515,6 +534,63 @@ class MainWindow(QWidget):
         settings.save(self.cfg)
         if self.buf:
             self.buf.setSeconds(secs)
+
+    # ---------- folder size limit ----------
+
+    def applyLimit(self, keep=()) -> str:
+        """Delete the oldest clips if the folder is over the limit. Returns a note for the status line."""
+        keep = [*keep, *([self.compressSrc] if self.compressSrc else [])]
+        count, freed = clipLimit.enforce(Path(self.cfg["out"]), self.cfg["folderLimitGb"], keep)
+        return clipLimit.describe(count, freed) if count else ""
+
+    def onLimitSettled(self):
+        new = self.limitBox.value()
+        if new == self.cfg["folderLimitGb"]:
+            return
+        old = self.cfg["folderLimitGb"]
+        self.cfg["folderLimitGb"] = new
+        if not self.askAboutLimit():
+            self.cfg["folderLimitGb"] = old
+            self.limitBox.blockSignals(True)
+            self.limitBox.setValue(old)
+            self.limitBox.blockSignals(False)
+        settings.save(self.cfg)
+
+    def askAboutLimit(self, offerRaise: bool = False) -> bool:
+        """If the limit would delete clips, ask first. Returns False if the user said no."""
+        folder, limit = Path(self.cfg["out"]), self.cfg["folderLimitGb"]
+        doomed = clipLimit.toDelete(folder, limit, [self.compressSrc] if self.compressSrc else [])
+        if not doomed:
+            return True
+        total = clipLimit.folderSize(folder) / clipLimit.GB
+        gone = sum(size for _, size in doomed) / clipLimit.GB
+        box = QMessageBox(self)
+        box.setWindowTitle("Clip folder limit")
+        box.setIcon(QMessageBox.Warning)
+        box.setText(f"Your clips take up {total:.1f} GB, over the {limit} GB folder limit.\n\n"
+                    f"Delete the {len(doomed)} oldest clip{'s' if len(doomed) != 1 else ''} "
+                    f"({gone:.1f} GB) to get under it? This can't be undone.")
+        deleteBtn = box.addButton("Delete old clips", QMessageBox.DestructiveRole)
+        if offerRaise:
+            raised = int(total) + 1
+            keepBtn = box.addButton(f"Raise limit to {raised} GB", QMessageBox.RejectRole)
+        else:
+            keepBtn = box.addButton("Cancel", QMessageBox.RejectRole)
+        box.setDefaultButton(keepBtn)
+        box.exec()
+        if box.clickedButton() != deleteBtn:
+            if offerRaise:  # otherwise the next save would delete them without asking
+                self.cfg["folderLimitGb"] = raised
+                self.limitBox.blockSignals(True)
+                self.limitBox.setValue(raised)
+                self.limitBox.blockSignals(False)
+                settings.save(self.cfg)
+            return False
+        freed = self.applyLimit()
+        self.refreshClips()
+        if freed:
+            self.detail.setText(freed)
+        return True
 
     # ---------- discord ----------
 
@@ -529,6 +605,7 @@ class MainWindow(QWidget):
         src, tier = Path(item.data(Qt.UserRole)), self.cfg["discord"]
         self.compressing = True
         self.compressTarget = target
+        self.compressSrc = src
         self.compressBtn.setEnabled(False)
         self.twitterBtn.setEnabled(False)
         self.setStatus(f"Compressing for {target}...", "busy", self.detail.text())
@@ -551,7 +628,8 @@ class MainWindow(QWidget):
 
     def onCompressed(self, path: str, desc: str):
         self.compressing = False
-        self.compressTarget = "Discord"
+        self.compressSrc = None
+        freed = self.applyLimit(keep=[path])
         self.refreshClips(select=path)
         # Put the file on the clipboard so Ctrl+V in Discord (or Twitter) attaches it.
         data = QMimeData()
@@ -559,11 +637,14 @@ class MainWindow(QWidget):
         QApplication.clipboard().setMimeData(data)
         ding()
         how = "paste it with Ctrl+V" if self.compressTarget == "Discord" else "paste or drag it into your post"
-        self.setStatus(f"Ready for {self.compressTarget} - {how}", "ok", f"{Path(path).name}: {desc}")
+        self.setStatus(f"Ready for {self.compressTarget} - {how}", "ok",
+                       f"{Path(path).name}: {desc}" + (f"\n{freed}" if freed else ""))
+        self.compressTarget = "Discord"
         self.backToRecordingStatusSoon(6000)
 
     def onCompressFailed(self, err: str):
         self.compressing = False
+        self.compressSrc = None
         self.compressTarget = "Discord"
         self.refreshClips(select=str(self.clipList.currentItem().data(Qt.UserRole))
                           if self.clipList.currentItem() else None)
