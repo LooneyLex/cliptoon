@@ -28,6 +28,12 @@ def selftest(reportPath: str) -> int:
         keyboard.HotKey.parse("<ctrl>+<f8>")
         log("GUI + hotkey libraries load")
 
+        from cliptoon.splatoonEvents import SplatoonDetector  # auto-clip HUD refs bundled?
+        if not SplatoonDetector.ready():
+            raise RuntimeError("Auto-clip HUD reference images missing")
+        SplatoonDetector().feed(bytes(960 * 540 * 3))
+        log("Auto-clip detector loads")
+
         ffmpeg = findFfmpeg()
         log(f"FFmpeg: {ffmpeg}")
         if getattr(sys, "frozen", False) and not ffmpeg.startswith(sys._MEIPASS):
