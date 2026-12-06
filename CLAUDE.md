@@ -25,6 +25,17 @@ quality than the Switch's built-in clips, straight to the PC.
   while open. Lex streams by sharing this window in Discord Go Live, since Discord can't open the card too
 - `cliptoon/replayBuffer.py` - FFmpeg writes 2s .ts chunks to a per-session temp folder; saving
   concatenates the newest chunks with `-c copy` (instant, no quality loss)
+- `cliptoon/autoClip.py` - auto-clip: FFmpeg's extra output pipes small 960x540@5fps BGR frames;
+  `AutoClipper` turns detector events into saves. Per-event on/off + clip length ("seconds before"),
+  plus a splat streak (only clip once X splats land within the splat clip length). Events close
+  together join one clip; it saves ~4s after the last one (max 15s wait). Lex picked Splatoon events
+  only (no audio trigger, no win/loss). `autoClipSettings.py` is the settings window.
+- `cliptoon/splatoonEvents.py` - HUD detector (numpy, ~5 ms/frame) for splat (bottom "Splatted X!" banner:
+  skull icon in `hudRefs/skull.npy`, new = bottom text changed AND old one moved up a slot or faded,
+  since map/popups cover it), death ("Respawn in" text, `hudRefs/respawn.npy`), wipeout (4 enemy icons
+  grey X + clock box + ally icons in color, so the map and "GAME!" screens don't count), special (ring
+  white "Press R" -> orange again within 1s, no death within 1.5s). Tuned on Lex's clips 002-003
+  (Dec 2026, 1080p60); retune spots if Nintendo changes the HUD
 - `cliptoon/compress.py` - "Compress for Discord" (Free 20 MB / Nitro Basic 50 MB / Nitro 500 MB,
   limits checked Nov 2026), GPU re-encode, retries smaller if over, copies file to clipboard
 - `cliptoon/clipLimit.py` - folder size limit (default 25 GB, 0 = off): deletes oldest clips after each
