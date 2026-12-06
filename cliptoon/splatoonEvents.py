@@ -205,15 +205,15 @@ class SplatoonDetector:
         if recentlyDead:
             self.readyFrames, self.armed, self.candidate = 0, None, None
             return False
-        if white > 0.18 and orange < 0.05:
+        if white > 0.2 and orange < 0.02:  # a part-full ring always has some orange
             self.readyFrames += 1
-            if self.readyFrames >= 2:
+            if self.readyFrames >= 3:
                 self.armed = now  # gauge full, waiting for you to use it
             return False
         self.readyFrames = 0
         if self.armed is not None and now - self.armed > 1.0:
             self.armed = None  # wasn't really full (sky behind the ring, etc.)
-        if self.armed is not None and orange > 0.15:
+        if self.armed is not None and orange > 0.2:
             # Full gauge went straight back to orange: you used it (or you're about to die, so wait).
             self.armed, self.candidate = None, now
         if self.candidate is not None and now - self.candidate >= 1.5:
