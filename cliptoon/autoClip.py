@@ -18,16 +18,14 @@ EVENTS = {
     "wipeout": "We wipe out the other team",
     "special": "I use a special",
     "death": "I get splatted",
-    "win": "We win a match",
 }
-NAME_ORDER = ["wipeout", "win", "special", "splat", "death"]  # which names a clip with several
+NAME_ORDER = ["wipeout", "special", "splat", "death"]  # which names a clip with several
 # Default on/off and clip length (seconds before the event) for each one.
 EVENT_DEFAULTS = {
     "splat": {"on": True, "seconds": 15},
     "wipeout": {"on": True, "seconds": 30},
     "special": {"on": False, "seconds": 15},
     "death": {"on": False, "seconds": 15},
-    "win": {"on": True, "seconds": 20},
 }
 # Splat streak: only clip once this many splats land within the splat clip's length.
 MAX_STREAK = 10
@@ -54,7 +52,7 @@ def cleanEventSettings(saved) -> dict:
 
 
 def describe(events, splats: int) -> str:
-    """Status line text for an auto clip, e.g. "Triple splat" or "We win a match"."""
+    """Status line text for an auto clip, e.g. "3-splat streak" or "We wipe out the other team"."""
     if "splat" in events and splats >= 2 and "wipeout" not in events:
         return f"{splats}-splat streak"
     return EVENTS[next(e for e in NAME_ORDER if e in events)]  # the most exciting one names it

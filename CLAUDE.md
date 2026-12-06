@@ -29,7 +29,7 @@ quality than the Switch's built-in clips, straight to the PC.
   `AutoClipper` turns detector events into saves. Per-event on/off + clip length ("seconds before"),
   plus a splat streak (only clip once X splats land within the splat clip length). Events close
   together join one clip; it saves ~4s after the last one (max 15s wait). Lex picked Splatoon events
-  only (no audio trigger). `autoClipSettings.py` is the settings window. `splatoonEvents.py` is the
+  only (no audio trigger, no win/loss). `autoClipSettings.py` is the settings window. `splatoonEvents.py` is the
   HUD detector, a stub (`ready()` False, toggle greyed out) until reference images come from real footage
 - `cliptoon/compress.py` - "Compress for Discord" (Free 20 MB / Nitro Basic 50 MB / Nitro 500 MB,
   limits checked Nov 2026), GPU re-encode, retries smaller if over, copies file to clipboard
